@@ -1,2 +1,2 @@
 ### Fixed
-- **Refresh now re-reads the firewall rules.** A rule you had just made in UniFi stayed missing from Protection › Firewall rules for up to an hour, even after Refresh.
+- **The "gateway couldn't reach its coredns service" note now says what it is:** a known UniFi bug while Content Filtering is on. Your devices' DNS and filtering keep working, and a restart clears it for only about 11 minutes; it needs a UniFi update. It used to suggest a restart would fix it.

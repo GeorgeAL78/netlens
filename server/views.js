@@ -634,7 +634,13 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
       level: "info",
       ts: g.last,
       title: `The gateway couldn't reach its ${g.target} service ${g.n} times ${when}`,
-      text: `UniFi's message service on the gateway logged "${g.why}" each time, inside the console, not on your network. What it affects isn't documented; if it keeps happening, restarting or updating the console usually clears it.`,
+      // coredns + "resource temporarily unavailable" is a known UniFi bug (UU-C-317, community
+      // thread 2026-11): the broker never closes its connections to coredns (running while Content
+      // Filtering is on), which fills its 256 slots about 11 minutes after each start.
+      text:
+        g.target === "coredns" && /temporarily unavailable/.test(g.why)
+          ? "A known UniFi bug: the gateway's message service never closes its connections to coredns (which runs while Content Filtering is on), so about 11 minutes after coredns starts it is full and refuses more. Your devices' DNS and content filtering keep working; only UniFi's own domain lookups for its traffic records fail. Restarting clears it for those 11 minutes only; it needs a UniFi update."
+          : `UniFi's message service on the gateway logged "${g.why}" each time, inside the console, not on your network. What it affects isn't documented; if it keeps happening, restarting or updating the console usually clears it.`,
     });
   }
   // Wired links dropping and coming back (UU-C-311), from the switches' own log: worth a look at 6+

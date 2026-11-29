@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.38.3 — 2026-11-29
+
+### Fixed
+- **The "gateway couldn't reach its coredns service" note now says what it is:** a known UniFi bug while Content Filtering is on. Your devices' DNS and filtering keep working, and a restart clears it for only about 11 minutes; it needs a UniFi update. It used to suggest a restart would fix it.
+
 ## 2.38.2 — 2026-11-28
 
 ### Fixed
