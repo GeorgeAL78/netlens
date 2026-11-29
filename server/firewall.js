@@ -1,7 +1,8 @@
 // Firewall rules in plain words (UU-C-270). UniFi Network 9+ uses zone-based firewall policies:
 // every rule goes from one zone (Internal = your networks, External = the internet, Gateway =
 // the gateway itself, VPN, Hotspot, DMZ) to another, and the first matching rule by order
-// decides. NetLens reads them hourly (read-only, `refreshFirewall` from health.refreshAir) and
+// decides. NetLens reads them hourly and on Refresh (read-only, `refreshFirewall` from
+// health.refreshAir and POST /api/cache/delta, UU-C-315) and
 // keeps the last copy in setting `firewall`; pages read only that.
 import * as db from "./db.js";
 import * as unifi from "./unifi.js";

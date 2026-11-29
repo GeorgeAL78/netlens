@@ -1494,6 +1494,9 @@ app.post("/api/cache/delta", async (req, res) => {
     // "Refresh" means everything new (UU-C-148): System Log events, Wi-Fi joins, health and
     // presence too — the same snapshot the timer runs (it reuses one already running).
     await runSnapshot();
+    // The firewall rules too (UU-C-315): otherwise read hourly, so a rule made a minute ago
+    // stayed missing from Protection › Firewall rules after Refresh.
+    if (await firewall.refreshFirewall().catch((err) => logError("refresh firewall", err))) dataChanged();
     res.json({ ok: true, mode: "delta", ...cache.status() });
   } catch (err) {
     sendError(res, "POST /api/cache/delta", err);

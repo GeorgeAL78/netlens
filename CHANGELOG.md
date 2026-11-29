@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.38.2 — 2026-11-28
+
+### Fixed
+- **Refresh now re-reads the firewall rules.** A rule you had just made in UniFi stayed missing from Protection › Firewall rules for up to an hour, even after Refresh.
+
 ## 2.38.1 — 2026-11-27
 
 ### Added
