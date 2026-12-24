@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { bytes, go, href, speed, todayKey, useApi, splitTip } from "../lib.js";
+import { bytes, clock, go, href, speed, todayKey, useApi, splitTip } from "../lib.js";
 import { DayStep, Failed, Loading, healthClass, Bytes, Split } from "../ui.jsx";
 
 // Day — every device as a row, the day's hours as columns (UU-C-087). Colour is traffic in
@@ -89,7 +89,14 @@ export default function Day({ route }) {
               <span><i style={{ background: "var(--stripe-nodata)" }} />no data</span>
             </div>
           </div>
-          {data.lostSpans?.length > 0 && (
+          {data.lostSpans?.some((s) => s.lumpBytes != null) && (
+            <p className="note warn">
+              This day is counted in full, but its later hours are known only together:{" "}
+              {data.lostSpans.filter((s) => s.lumpBytes != null).map((s, i) => `${i ? ", " : ""}${bytes(s.lumpBytes)} from ${clock(s.from)} to ${s.to >= data.end ? "midnight" : clock(s.to)}`)}. NetLens
+              misread them after UniFi's update to Network 11, and UniFi no longer has them hour by hour.
+            </p>
+          )}
+          {data.lostSpans?.some((s) => s.lumpBytes == null) && (
             <p className="note warn">
               Part of this day was never saved: UniFi had already deleted the detail before NetLens could read it. Those hours
               are hatched, not empty.

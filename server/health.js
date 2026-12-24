@@ -543,6 +543,8 @@ export const daily = { lastFetchedAt: 0, rows: 0, error: null };
 // the upgrade); after that only the last 7 days, and the oldest of them, cut by the window, is
 // not saved. A day's total never shrinks (saveDailyDeviceMax).
 const WEEK_MS = 7 * 24 * 3600e3;
+// The last week's hours of the whole network by that second count, for the self-check (UU-C-329).
+export const engineHours = { at: 0, hours: new Map() };
 let engineBackfillAt = 0;
 let siteObjectId = null; // the site's _id, which the engine's rows carry (stat/device site_id)
 async function refreshDailyModern(dayKeyOf, now) {
@@ -551,6 +553,8 @@ async function refreshDailyModern(dayKeyOf, now) {
     const pages = full ? Math.ceil(DAILY_REACH_MS / WEEK_MS) : 1;
     const seen = new Set();
     const sums = new Map();
+    const hours = new Map();
+    const coarse = new Set(); // days with blocks longer than an hour, which cross midnight
     let end = now;
     for (let i = 0; i < pages; i += 1) {
       const rows = await unifi.getStatsSeries("wanTrafficBySiteByClient", "WEEK", end);
@@ -567,6 +571,11 @@ async function refreshDailyModern(dayKeyOf, now) {
           seen.add(k);
           points += 1;
           const day = dayKeyOf(Number(p.timestamp));
+          if (Number(p.duration) > 3600e3) coarse.add(day);
+          else if (i === 0) {
+            const t = Number(p.timestamp);
+            hours.set(t, (hours.get(t) || 0) + (num(p.rxApplicationBytes) || 0) + (num(p.rxOtherBytes) || 0) + (num(p.txApplicationBytes) || 0) + (num(p.txOtherBytes) || 0));
+          }
           const s = sums.get(`${day}|${mac}`) || { day, mac, rx: 0, tx: 0 };
           s.rx += (num(p.rxApplicationBytes) || 0) + (num(p.rxOtherBytes) || 0);
           s.tx += (num(p.txApplicationBytes) || 0) + (num(p.txOtherBytes) || 0);
@@ -579,7 +588,11 @@ async function refreshDailyModern(dayKeyOf, now) {
     // Only reading the last week: its first day is cut by the window, keep what is stored.
     const cut = full ? null : dayKeyOf(now - WEEK_MS);
     const out = [...sums.values()].filter((s) => s.day !== cut).map((s) => ({ ...s, rx: Math.round(s.rx), tx: Math.round(s.tx) }));
-    db.saveDailyDeviceMax(out);
+    // An 8-hour block from 19:00 holds the next day's first hours too. Kept only for days NetLens
+    // has no total for: it used to raise good ones at every start (UU-F-173).
+    db.saveDailyDeviceMax(out.filter((s) => !coarse.has(s.day)));
+    db.saveDailyDeviceNew(out.filter((s) => coarse.has(s.day)));
+    Object.assign(engineHours, { at: now, hours });
     db.pruneDailyDevice(dayKeyOf(now - DAILY_KEEP_DAYS * 86400e3));
     if (full) engineBackfillAt = now;
     Object.assign(daily, { lastFetchedAt: now, rows: out.length, error: null, source: "statistics engine" });

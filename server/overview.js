@@ -10,7 +10,7 @@ const familyOf = (f) => String(f.id).split("-")[0];
 // One note's group.
 export function groupOf(f) {
   const fam = familyOf(f);
-  if (fam === "alert" || fam === "new") return "needs";
+  if (fam === "alert" || fam === "new" || fam === "selfcheck") return "needs";
   // Blocked already: nothing left to do.
   if (f.kind === "security") return f.level === "info" ? "history" : "know";
   // Never got in: somebody's wrong password, or a device whose Wi-Fi password is old.

@@ -1,4 +1,5 @@
 import * as unifi from "./unifi.js";
+import { BLOCK_MS } from "./regroup.js";
 import { BUCKET_MS, HOUR_MS, readCumulative, readHours, readSlices, readTotal } from "./trafficwindows.js";
 
 // Five-minute DPI buckets: how much each device sent to each app, and when.
@@ -98,6 +99,31 @@ async function exactWindows() {
 // A day's total from its midnight up to `to`.
 export async function fetchTotal(start, to) {
   return readTotal(unifi.getTraffic, await exactWindows(), start, to);
+}
+
+// UniFi's own 8-hour blocks per device, from its statistics engine, for [from, to): Map
+// "mac|blockStart" -> { rx, tx }. Weeks UniFi still has hour by hour are added up into blocks.
+export async function fetchBlocks(from, to) {
+  const out = new Map();
+  const seen = new Set();
+  const WEEK = 7 * 24 * HOUR_MS;
+  for (let end = Math.ceil(to / BLOCK_MS) * BLOCK_MS; end > from; end -= WEEK) {
+    for (const c of await unifi.getStatsSeries("wanTrafficBySiteByClient", "WEEK", end)) {
+      const mac = String(c.clientId || "").toLowerCase();
+      for (const p of c.series || []) {
+        const t = Number(p.timestamp);
+        const id = `${c.siteId}|${mac}|${t}`;
+        if (!(t >= end - WEEK && t < end) || seen.has(id)) continue;
+        seen.add(id);
+        const k = `${mac}|${Math.floor(t / BLOCK_MS) * BLOCK_MS}`;
+        const b = out.get(k) || { rx: 0, tx: 0 };
+        b.rx += (Number(p.rxApplicationBytes) || 0) + (Number(p.rxOtherBytes) || 0);
+        b.tx += (Number(p.txApplicationBytes) || 0) + (Number(p.txOtherBytes) || 0);
+        out.set(k, b);
+      }
+    }
+  }
+  return out;
 }
 
 // Hourly rows and total of a finished day.

@@ -25,6 +25,7 @@ import * as fingerprint from "./fingerprint.js";
 import * as wifiproblems from "./wifiproblems.js";
 import { siteCategory } from "./sitecats.js";
 import { BUCKET_MS } from "./buckets.js";
+import { checkDay, isOff } from "./selfcheck.js";
 import * as siem from "./siem.js";
 import * as health from "./health.js";
 import * as cablelinks from "./cablelinks.js";
@@ -325,8 +326,15 @@ function lostSpansFor(bundle, start, end) {
   const covered = (a, b) =>
     bundle.bucketSpans.reduce((n, [x, y]) => n + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
   const perHour = new Map();
+  const lumps = new Map(); // a stretch known only as one total (UU-C-328): its start -> [end, bytes]
   for (const r of bundle.buckets) {
     const h = Math.floor(r[0] / HOUR) * HOUR;
+    if (r[7] > HOUR) {
+      const cur = lumps.get(r[0]) || [r[0] + r[7], 0];
+      cur[1] += r[4] + r[5];
+      lumps.set(r[0], cur);
+      continue;
+    }
     perHour.set(h, (perHour.get(h) || 0) + r[4] + r[5]);
   }
   const raw = [];
@@ -350,6 +358,12 @@ function lostSpansFor(bundle, start, end) {
       continue;
     }
     for (let h = day.start; h + HOUR <= Math.min(day.end, now); h += HOUR) {
+      const lump = lumps.get(h);
+      if (lump) {
+        raw.push({ from: h, to: lump[0], dayKey: day.dayKey, lumpBytes: lump[1] });
+        h = lump[0] - HOUR;
+        continue;
+      }
       if (covered(h, h + HOUR) >= HOUR && !(perHour.get(h) > 0)) raw.push({ from: h, to: h + HOUR, dayKey: day.dayKey });
     }
     if (closed && day.coveredThrough && day.coveredThrough < day.end - 5 * 60 * 1000 && day.dayKey < oldestFetchable) {
@@ -360,7 +374,7 @@ function lostSpansFor(bundle, start, end) {
   const out = [];
   for (const sp of raw.sort((a, b) => a.from - b.from)) {
     const last = out[out.length - 1];
-    if (last && last.dayKey === sp.dayKey && sp.from <= last.to) {
+    if (last && last.dayKey === sp.dayKey && sp.from <= last.to && last.lumpBytes == null && sp.lumpBytes == null) {
       last.to = Math.max(last.to, sp.to);
       last.whole = last.whole || sp.whole || (last.from <= dayStartOf(sp.dayKey) && last.to >= dayEndOf(sp.dayKey));
     } else out.push({ ...sp });
@@ -476,6 +490,7 @@ function bucketTrafficRows(buckets, start, end, macFilter, maps, traffic) {
   for (const b of buckets) {
     if (b[0] < start || b[0] >= end) continue;
     if (macFilter && b[1] !== macFilter) continue;
+    if (b[7] > HOUR && b[0] + b[7] > end) continue; // a lump reaching past the stretch
     rows.push({
       mac: b[1],
       name: names.get(b[1]),
@@ -1091,6 +1106,34 @@ function dayContext(query) {
   const range = rangeFor({ period: "custom", date });
   const bundle = cache.readDays([date]);
   return { date, today: date === todayKey, bundle, start: range.start, end: range.end, now: Date.now() };
+}
+
+async function regroupOldDays(now) {
+  const changed = await cache.regroupOldDays(zonedMidnight(addDays(zonedDateKey(now), -(FETCH_DAYS - 1))));
+  for (const day of changed) {
+    const rows = day.traffic.map((c) => ({ mac: String(c.client.mac).toLowerCase(), rx: c.usage.reduce((n, u) => n + u.bytesRx, 0), tx: c.usage.reduce((n, u) => n + u.bytesTx, 0) }));
+    db.replaceDailyDevice(day.dayKey, rows);
+  }
+}
+
+// The last 7 days and today against UniFi's second count (UU-C-329), after each hourly read of it.
+let selfCheckedAt = 0;
+function selfCheck(now) {
+  const { at, hours } = health.engineHours;
+  if (!at || at === selfCheckedAt) return;
+  const today = zonedDateKey(now);
+  const off = [];
+  let checked = 0;
+  for (const day of cache.readDays(dayKeysForRange(zonedMidnight(addDays(today, -7)), now)).perDay) {
+    const buckets = cache.readDays([day.dayKey]).buckets;
+    const r = checkDay({ ...day, buckets }, hours, now);
+    if (!r) continue;
+    checked += 1;
+    if (isOff(r)) off.push({ day: day.dayKey, start: day.start, ...r });
+  }
+  selfCheckedAt = at;
+  db.setSetting("selfcheck", JSON.stringify({ at, checked, off }));
+  console.log(`selfcheck ${checked} days, off: ${off.map((o) => `${o.day} (${o.hours.length} h)`).join(", ") || "none"}`);
 }
 
 app.get("/api/day", (req, res) => {
@@ -1851,7 +1894,7 @@ function buildReport(query) {
         for (const r of selBuckets) {
           // In 5-minute bars an hourly row (an hour UniFi only kept as one total) has no place:
           // it stays in the header and is reported as not drawn, never spread into fake detail.
-          if (grain === "5min" && r.tEnd - r.t > step) continue;
+          if (r.tEnd - r.t > step) continue;
           place(r.t, r.bytes, r.bytesRx, r.bytesTx);
           chartBytes += r.bytes;
         }
@@ -1860,9 +1903,11 @@ function buildReport(query) {
       // 40-minute App Store download read as "1h 55m" because of 80 KB of keep-alives.
       // Those buckets are left out of session boundaries but still counted, as bursts.
       const TRICKLE = 64 * 1024;
-      trickle = selBuckets.filter((r) => r.bytes < TRICKLE);
+      // A lump of several hours is no session: like the chart, the list leaves it out.
+      const placed = selBuckets.filter((r) => r.tEnd - r.t <= HOUR);
+      trickle = placed.filter((r) => r.bytes < TRICKLE);
       rawSessions = sessionize(
-        selBuckets.filter((r) => r.bytes >= TRICKLE),
+        placed.filter((r) => r.bytes >= TRICKLE),
         { gapMs: SESSION_GAP, minBytes: 0, keyBy: "mac+app" }
       ).map((s) => ({
         ...s,
@@ -1942,7 +1987,8 @@ function buildReport(query) {
         ? [{ catId: null, category: category0, totalBytes: totals.bytes, bytesRx: totals.rx, bytesTx: totals.tx }]
         : [];
     }
-    const lostSpans = lostSpansFor(bundle, start, end);
+    // Connection records have their own times, so a lump of UniFi's app traffic takes no hours from them.
+    const lostSpans = lostSpansFor(bundle, start, end).filter((sp) => basis !== "flows" || sp.lumpBytes == null);
 
     // Missing days filled from UniFi's daily per-device report (UU-C-057): a whole lost day
     // gets the device's daily total, a partly lost day only what the daily total has beyond
@@ -1971,7 +2017,8 @@ function buildReport(query) {
       const storedNames = new Map(db.listStoredClients().map((c) => [String(c.mac).toLowerCase(), c.name || c.hostname]));
       const perDevice = new Map();
       const lostDays = new Map();
-      for (const sp of lostSpans) lostDays.set(sp.dayKey, (lostDays.get(sp.dayKey) || false) || sp.whole);
+      // A lump's bytes are in the day's total already: nothing to fill.
+      for (const sp of lostSpans) if (sp.lumpBytes == null) lostDays.set(sp.dayKey, (lostDays.get(sp.dayKey) || false) || sp.whole);
       for (const [dayKey, whole] of lostDays) {
         const daily = dailyBy.get(dayKey);
         if (!daily) continue;
@@ -2952,6 +2999,13 @@ async function snapshot() {
     await health.pollHealth().catch((err) => logError("health pollHealth", err));
     // UniFi's per-device daily totals: fills lost days, 90+ days of history (UU-C-057).
     await health.refreshDaily(zonedDateKey).catch((err) => logError("health refreshDaily", err));
+    // Old days misread on Network 11, put right once (UU-C-328).
+    await regroupOldDays(end).catch((err) => logError("cache regroupOldDays", err));
+    try {
+      selfCheck(end);
+    } catch (err) {
+      logError("selfcheck", err);
+    }
     await health.refreshLocalNames().catch((err) => logError("health refreshLocalNames", err));
     // Nearby Wi-Fi networks and the internet line's 5-minute history, hourly (UU-C-239).
     await health.refreshAir().catch((err) => logError("health refreshAir", err));

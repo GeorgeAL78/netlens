@@ -4,8 +4,9 @@ import { databaseDir } from "./paths.js";
 import * as unifi from "./unifi.js";
 import { annotateFlow, reclassifyCachedRow, nameBareIpFlows, CLASSIFIER_VERSION } from "./classify.js";
 import { logError } from "./log.js";
-import { fetchBuckets, fetchHourly, fetchTotal, BUCKET_REACH_MS, HOUR_MS } from "./buckets.js";
+import { fetchBlocks, fetchBuckets, fetchHourly, fetchTotal, BUCKET_REACH_MS, HOUR_MS } from "./buckets.js";
 import { addTraffic, trafficTotal, finishedTotal } from "./trafficwindows.js";
+import { fixMorning, isLumped, regroup } from "./regroup.js";
 import * as flowstore from "./flowstore.js";
 import { VIEW_WORKER } from "./role.js";
 
@@ -945,6 +946,43 @@ export async function readHourlyHistory(dayKey, { full = false } = {}) {
     lastError = err.message;
     logError("cache readHourlyHistory", err, { dayKey });
   }
+}
+
+// Days read by the wrong rules on Network 11 that UniFi no longer has hour by hour (UU-F-164): put
+// right from what they still hold (server/regroup.js). Once per start; a day done is not matched
+// again. `reach`: days that end after it can still be read properly, so they are left to
+// readHourlyHistory unless it found them aged. Returns the days changed.
+let regrouped = false;
+function dropOldBackup(now) {
+  const dir = path.join(databaseDir, "cache-before-regroup");
+  try {
+    if (fs.existsSync(dir) && now - fs.statSync(dir).mtimeMs > 60 * 86400e3) fs.rmSync(dir, { recursive: true, force: true });
+  } catch (err) {
+    logError("cache dropOldBackup", err);
+  }
+}
+export async function regroupOldDays(reach) {
+  if (regrouped || VIEW_WORKER) return [];
+  const now = Date.now();
+  dropOldBackup(now);
+  const damaged = [...days.values()].filter((e) => e.fetchedAt && e.end <= now && (e.end <= reach || Number(e.hourlyRead) >= HOURLY_VERSION) && isLumped(e)).sort((a, b) => a.start - b.start);
+  if (damaged.length) {
+    const blocks = await fetchBlocks(damaged[0].start, damaged[damaged.length - 1].end + 8 * HOUR_MS);
+    const byStart = new Map([...days.values()].map((e) => [e.start, e]));
+    for (const e of damaged) byStart.set(e.start, { ...e, buckets: fixMorning(e, blocks) });
+    // The files as they were, for 60 days: this rewrites history UniFi can't give again.
+    const backup = path.join(databaseDir, "cache-before-regroup");
+    fs.mkdirSync(backup, { recursive: true });
+    for (const entry of damaged) {
+      if (fs.existsSync(dayFile(entry.dayKey))) fs.copyFileSync(dayFile(entry.dayKey), path.join(backup, path.basename(dayFile(entry.dayKey))));
+      const was = trafficTotal(entry.traffic);
+      Object.assign(entry, regroup(byStart.get(entry.start), { next: byStart.get(entry.end) || null, blocks }), { fineSpans: [], hourlyRead: HOURLY_VERSION, bucketVersion: BUCKET_VERSION });
+      persistDay(entry);
+      console.log(`regrouped ${entry.dayKey}: ${(was / 1e9).toFixed(1)} -> ${(trafficTotal(entry.traffic) / 1e9).toFixed(1)} GB`);
+    }
+  }
+  regrouped = true;
+  return damaged;
 }
 
 // Resolves when no warm or bucket refresh is running (UU-C-142), for a clean shutdown.

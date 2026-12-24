@@ -1045,6 +1045,18 @@ export function saveDailyDeviceMax(rows) {
   }
 }
 
+// Only for days that have no totals at all.
+export function saveDailyDeviceNew(rows) {
+  const have = new Set(db.prepare(`SELECT DISTINCT day FROM daily_device`).all().map((r) => r.day));
+  saveDailyDevice(rows.filter((r) => !have.has(r.day)));
+}
+
+// A day's totals put right afterwards: these replace whatever was there.
+export function replaceDailyDevice(day, rows) {
+  db.prepare(`DELETE FROM daily_device WHERE day = ?`).run(day);
+  saveDailyDevice(rows.map((r) => ({ ...r, day })));
+}
+
 export function queryDailyDevice(firstDay, lastDay, mac) {
   const sql = `SELECT day, mac, rx, tx FROM daily_device WHERE day >= ? AND day <= ?${mac ? " AND mac = ?" : ""}`;
   return mac ? db.prepare(sql).all(firstDay, lastDay, mac) : db.prepare(sql).all(firstDay, lastDay);

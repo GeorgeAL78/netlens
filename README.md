@@ -152,7 +152,8 @@ UniFi keeps fine-grained data only briefly. On the console this was built agains
 | Wi-Fi signal, equipment health | only "right now" |
 
 NetLens samples the console every 5 minutes and keeps its own copy (usage and connection records 90 days, events and
-Wi-Fi/equipment samples 90 days, daily totals a year), so history survives.
+Wi-Fi/equipment samples 90 days, daily totals a year), so history survives. Every hour it checks the last 7
+days against a second count UniFi keeps, and Overview says so if the two disagree.
 
 ## Requirements
 

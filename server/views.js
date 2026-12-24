@@ -69,7 +69,7 @@ export function dayGrid({ bundle, start, end, now, today }) {
   const hourly = new Map();
   const hourlySplit = new Map();
   for (const b of bundle.buckets) {
-    if (b[0] < start || b[0] >= end) continue;
+    if (b[0] < start || b[0] >= end || b[7] > HOUR) continue; // a lump has no hour (UU-C-328)
     const h = Math.floor((b[0] - start) / HOUR);
     if (h < 0 || h > 23) continue;
     const arr = hourly.get(b[1]) || new Array(24).fill(0);
@@ -92,10 +92,13 @@ export function dayGrid({ bundle, start, end, now, today }) {
   }
   // Hours with 5-minute or hourly detail; the rest is "no data", never a quiet hour.
   const spans = bundle.bucketSpans;
+  const lumps = new Map(bundle.buckets.filter((b) => b[7] > HOUR).map((b) => [b[0], b[0] + b[7]]));
+  const inLump = (t) => [...lumps].some(([x, y]) => t >= x && t < y);
   const detail = Array.from({ length: 24 }, (_, h) => {
     const a = start + h * HOUR;
     const b = Math.min(a + HOUR, now);
     if (b <= a) return null; // later today
+    if (inLump(a)) return false;
     const covered = spans.reduce((n, [x, y]) => n + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
     return covered / (b - a) >= 0.5;
   });
@@ -386,14 +389,14 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
     const n = days ? nDays : 24;
     const step = days ? 24 * HOUR : HOUR;
     const v = new Array(n).fill(0);
-    for (const b of bundle.buckets) if (b[1] === mac && b[0] >= start && b[0] < end) v[Math.max(0, Math.min(n - 1, Math.floor((b[0] - start) / step)))] += b[i];
+    for (const b of bundle.buckets) if (b[1] === mac && b[0] >= start && b[0] < end && !(b[7] > step)) v[Math.max(0, Math.min(n - 1, Math.floor((b[0] - start) / step)))] += b[i];
     return v;
   };
   const barsFor = (mac) => {
     const n = days ? nDays : 24;
     const step = days ? 24 * HOUR : HOUR;
     const v = new Array(n).fill(0);
-    for (const b of bundle.buckets) if (b[1] === mac && b[0] >= start && b[0] < end) v[Math.max(0, Math.min(n - 1, Math.floor((b[0] - start) / step)))] += b[4] + b[5];
+    for (const b of bundle.buckets) if (b[1] === mac && b[0] >= start && b[0] < end && !(b[7] > step)) v[Math.max(0, Math.min(n - 1, Math.floor((b[0] - start) / step)))] += b[4] + b[5];
     return v;
   };
 
@@ -523,7 +526,7 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
   lap("unusual");
   // The day's biggest burst: the largest session of 5-minute rows, any device and app.
   const rows = bundle.buckets
-    .filter((b) => b[0] >= start && b[0] < end)
+    .filter((b) => b[0] >= start && b[0] < end && !(b[7] > HOUR))
     .map((b) => ({ t: b[0], tEnd: b[0] + (b[7] || 300000), mac: b[1], app: appName(b[2], b[3]), bytes: b[4] + b[5], domain: null }));
   const sessions = sessionize(rows, { gapMs: 10 * 60 * 1000, minBytes: 0, keyBy: "mac+app" }).sort((a, b) => b.bytes - a.bytes);
   const top = sessions[0];
@@ -1044,10 +1047,26 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
   }
 
   lap("equipment");
+  // NetLens's own figures against UniFi's second count (UU-C-329).
+  {
+    let check = null;
+    try {
+      check = JSON.parse(db.getSetting("selfcheck", "null"));
+    } catch {
+      /* none yet */
+    }
+    const off = (check?.off || []).filter((o) => o.start < end && o.start >= start - HOUR);
+    if (off.length) {
+      const last = off[off.length - 1];
+      const label = (o) => new Date(o.start + 12 * HOUR).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+      const what = last.hours.length >= 2 ? `${last.hours.length} hours of ${label(last)} differ, the most at ${clock(last.hours.reduce((a, b) => (Math.abs(b.netlens - b.unifi) > Math.abs(a.netlens - a.unifi) ? b : a)).t)}` : `${label(last)} adds up to ${fmtGB(last.total)} here and ${fmtGB(last.unifi)} in UniFi`;
+      out.push({ id: "selfcheck", kind: "data", level: "warn", ts: Math.min(check.at, now), title: off.length === 1 ? `NetLens's figures for ${label(last)} don't match UniFi's` : `NetLens's figures for ${off.length} days don't match UniFi's`, text: `NetLens compares each day with a second count UniFi keeps: ${what}. Usually a UniFi update changed how it answers. Look for a NetLens update; UniFi keeps single hours for only 7 days, so don't wait long.` });
+    }
+  }
   // Missing data.
   if (lostSpans.length) {
     const ms = lostSpans.reduce((n, s) => n + (Math.min(s.to, now) - s.from), 0);
-    if (ms >= HOUR) out.push({ id: "lost", kind: "data", level: "info", ts: lostSpans[0].from, title: days ? `${Math.round(ms / HOUR)} h of these ${days} days have no hourly detail` : `${Math.round(ms / HOUR)} h of this day have no hourly detail`, text: "UniFi no longer had it when NetLens read those hours, so they show as no data." });
+    if (ms >= HOUR) out.push({ id: "lost", kind: "data", level: "info", ts: lostSpans[0].from, title: days ? `${Math.round(ms / HOUR)} h of these ${days} days have no hourly detail` : `${Math.round(ms / HOUR)} h of this day have no hourly detail`, text: lostSpans.every((s) => s.lumpBytes != null) ? "Those afternoons and evenings are counted in the totals, but were read wrongly after UniFi's update to Network 11, and UniFi no longer has their hours." : "UniFi no longer had it when NetLens read those hours, so they show as no data." });
   }
 
   const order = { bad: 0, warn: 1, info: 2 };

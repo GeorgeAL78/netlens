@@ -213,7 +213,8 @@ export default function Usage({ route }) {
                 <Bytes n={r.unplacedBytes} /> of the <Bytes n={r.totals.bytes} /> isn't drawn: it is counted, but UniFi {r.grain === "5min" ? "only kept an hourly total for it" : "no longer had hourly detail when it was saved"}.
               </p>
             )}
-            {r.lostSpans?.length > 0 && <p className="note warn">Some of this time was never saved — UniFi had already deleted the detail. It is hatched, not empty.{r.dailyFill?.totalBytes > 0 ? ` UniFi's daily report still has ${bytes(r.dailyFill.totalBytes)} for those days (device totals only).` : ""}</p>}
+            {r.lostSpans?.some((s) => s.lumpBytes != null) && <p className="note warn">Some afternoons and evenings are counted in the totals but have no hours: NetLens misread them after UniFi's update to Network 11, and UniFi no longer has them hour by hour. They are hatched, not empty.</p>}
+            {r.lostSpans?.some((s) => s.lumpBytes == null) && <p className="note warn">Some of this time was never saved — UniFi had already deleted the detail. It is hatched, not empty.{r.dailyFill?.totalBytes > 0 ? ` UniFi's daily report still has ${bytes(r.dailyFill.totalBytes)} for those days (device totals only).` : ""}</p>}
           </div>
 
           <div className="grid g3">
