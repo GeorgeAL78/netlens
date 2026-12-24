@@ -34,7 +34,9 @@ which UniFi itself deletes after a day or a week.
 
 ## Features
 
-- **Overview** — what happened today, in plain language: the day's big transfers, devices on weak
+- **Overview** — what happened, in plain language, one card per device in three groups: what needs
+  you, what is worth knowing, and history. After you change a Wi-Fi channel width it shows whether
+  that helped, before and after. It covers the day's big transfers, devices on weak
   Wi-Fi or slow wired links, failed Wi-Fi joins, blocked intrusions and firewall hits, new
   devices, equipment problems, a changed public IP — each linking to the details. Right now:
   provider, public IP, % up and how much of the line is in use.

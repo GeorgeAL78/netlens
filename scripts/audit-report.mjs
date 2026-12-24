@@ -309,6 +309,16 @@ for (const { hq, label, dayBar } of hourChecks) {
   }
 }
 
+// Overview's cards (UU-C-323): every note is on exactly one card, in a known group.
+for (const q of ["", "?days=7", "?days=30"]) {
+  const f = await get(`/api/findings${q}`);
+  stats.screens += 1;
+  const on = f.cards.flatMap((c) => c.items.map((i) => i.id)).sort().join("|");
+  const want = f.findings.map((x) => x.id).sort().join("|");
+  if (on !== want) failures.push(`overview cards ${q || "today"}: the cards and the notes differ`);
+  if (f.cards.some((c) => !["needs", "know", "history"].includes(c.group) || !c.title || c.items.some((i) => !i.short))) failures.push(`overview cards ${q || "today"}: a card without a group or words`);
+}
+
 // The Devices list (UU-C-293): every device has a type, today's data is the same number the
 // device page and Apps show (one source), its top apps add up to no more than that, and a VM /
 // container that folds under a host names a host that is itself in the list.

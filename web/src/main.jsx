@@ -4,6 +4,22 @@ import App from "./App.jsx";
 import { SetupGate } from "./shared/Setup.jsx";
 import "./app.css";
 
+// After an update, a tab still open from before asks for page files that no longer exist
+// (UU-F-149): load the new version once, on the same page. The time guards against a loop when
+// the server is simply unreachable.
+window.addEventListener("vite:preloadError", (event) => {
+  let last = 0;
+  try {
+    last = Number(sessionStorage.getItem("nl-reloaded")) || 0;
+    if (Date.now() - last < 60000) return;
+    sessionStorage.setItem("nl-reloaded", String(Date.now()));
+  } catch {
+    return; // no storage: nothing would stop a loop
+  }
+  event.preventDefault();
+  window.location.reload();
+});
+
 class ErrorBoundary extends Component {
   constructor(props) {
     super(props);

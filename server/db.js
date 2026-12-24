@@ -554,6 +554,29 @@ export function querySiemEvents(start, end, mac) {
   }));
 }
 
+// UniFi's System Log entries of one sort (UU-C-325): picked by the database, so a 7-day page does
+// not decode every event of every kind to keep a few. Newest first, like querySiemEvents.
+export function logEvents(start, end, { mac = null, category = null, has = null } = {}) {
+  const where = ["kind = 'log'", "ts >= ?", "ts < ?"];
+  const args = [start, end];
+  if (mac) {
+    where.push("mac = ?");
+    args.push(mac);
+  }
+  if (category) {
+    where.push("category LIKE ?");
+    args.push(`%${category}%`);
+  }
+  if (has) {
+    where.push("instr(data, ?) > 0");
+    args.push(has);
+  }
+  return db
+    .prepare(`SELECT uid, ts, kind, name, category, mac, data FROM siem_events WHERE ${where.join(" AND ")} ORDER BY ts DESC`)
+    .all(...args)
+    .map((r) => ({ ...r, data: JSON.parse(r.data || "{}") }));
+}
+
 // Access point device-log events (UU-C-299): why a device left, DNS timeouts, anomalies — kind
 // 'ap' in siem_events, newest first, optionally for one device or category.
 export function apEvents(since, before, mac = null, category = null) {
@@ -605,6 +628,11 @@ export function wiredOnPortAt(swMac, port, at, window = 7 * 86400e3) {
   return db
     .prepare(`SELECT mac, MAX(ts) AS ts FROM client_samples WHERE wired = 1 AND ap_mac = ? AND port = ? AND ts <= ? AND ts > ? GROUP BY mac ORDER BY ts DESC`)
     .all(swMac, Number(port), at, at - window);
+}
+
+// Where a wired device was last seen (UU-C-324).
+export function lastWiredPlace(mac) {
+  return db.prepare(`SELECT ts, ap_mac, port FROM client_samples WHERE mac = ? AND wired = 1 AND port IS NOT NULL ORDER BY ts DESC LIMIT 1`).get(mac) || null;
 }
 
 // Each device's newest guesses from UniFi's traffic fingerprinting (UU-C-311), kind 'fp'.
@@ -890,6 +918,20 @@ export function lastExactPlaces(macs, since, uplinkKeys, until = Number.MAX_SAFE
 
 export function queryDeviceSamples(start, end) {
   return db.prepare(`SELECT * FROM device_samples WHERE ts >= ? AND ts < ? ORDER BY ts`).all(start, end).map((r) => ({ ...r, data: JSON.parse(r.data || "{}") }));
+}
+
+// Each access point radio's channel width over time (UU-C-323), for "Did it help?".
+export function radioWidths(since) {
+  return db
+    .prepare(`SELECT d.ts, d.mac, json_extract(r.value, '$.radio') AS radio, json_extract(r.value, '$.width') AS width FROM device_samples d, json_each(d.data, '$.radios') r WHERE d.type = 'uap' AND d.ts >= ? ORDER BY d.ts`)
+    .all(since);
+}
+// Devices that used these access points on this radio, the longest first.
+export function radioUsers(aps, radio, start, end) {
+  return db
+    .prepare(`SELECT mac FROM client_samples WHERE wired = 0 AND radio = ? AND ap_mac IN (${aps.map(() => "?").join(", ")}) AND ts >= ? AND ts < ? GROUP BY mac HAVING COUNT(*) >= 60 ORDER BY COUNT(*) DESC`)
+    .all(radio, ...aps, start, end)
+    .map((r) => r.mac);
 }
 
 // The equipment's own record, light (UU-C-248): state, uptime and firmware per sample, without

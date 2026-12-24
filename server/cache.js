@@ -4,14 +4,16 @@ import { databaseDir } from "./paths.js";
 import * as unifi from "./unifi.js";
 import { annotateFlow, reclassifyCachedRow, nameBareIpFlows, CLASSIFIER_VERSION } from "./classify.js";
 import { logError } from "./log.js";
-import { fetchBuckets, fetchHourly, BUCKET_REACH_MS, HOUR_MS } from "./buckets.js";
+import { fetchBuckets, fetchHourly, fetchTotal, BUCKET_REACH_MS, HOUR_MS } from "./buckets.js";
+import { addTraffic, trafficTotal, finishedTotal } from "./trafficwindows.js";
 import * as flowstore from "./flowstore.js";
 import { VIEW_WORKER } from "./role.js";
 
 const BUCKET_SETTLE_MS = 30 * 60 * 1000;
 // Bumped when 5-minute buckets on disk are known to be wrong, forcing one full re-read of
-// UniFi's last ~23 h. 2 = built before the settle overlap, short at every seam (UU-F-049).
-const BUCKET_VERSION = 2;
+// UniFi's last ~23 h. 2 = after the settle overlap, no longer short at every seam (UU-F-049).
+// 3 = by Network 11's window rules; its older 5-minute rows held whole hours (UU-F-167).
+const BUCKET_VERSION = 3;
 
 // One storage unit = one local day. `today`, `yesterday` and `custom:<date>` each
 // resolve to a single day; `7d` composes seven of them and stores nothing of its own.
@@ -143,10 +145,18 @@ function clampFlows(flows, start, end) {
 // would each return nothing.
 const DAY_END_NUDGE_MS = 1000;
 
-// `start - 1`: the endpoint rounds a window's start up to the next hour, so a read that
-// starts exactly at midnight silently drops 00:00-01:00 (UU-C-043).
+// Where the window has to start depends on UniFi's version: see trafficwindows.js.
 async function readClosedDayTraffic(start, end) {
-  return unifi.getTraffic(start - 1, end - DAY_END_NUDGE_MS);
+  return fetchTotal(start, end - DAY_END_NUDGE_MS);
+}
+
+// Which rules an open day's stored total was read with. 1 = with the hour before midnight added on
+// Network 11: the first right read is much lower, which must not look like UniFi's counters
+// starting over (openDayTraffic).
+const TRAFFIC_READ = 2;
+function openTotal(entry, fresh, now) {
+  if (entry.trafficRead !== TRAFFIC_READ && !entry.trafficBase && fresh.length) return { traffic: fresh, trafficBase: null };
+  return openDayTraffic(entry.dayKey, entry, fresh, now);
 }
 
 function persistDay(entry) {
@@ -165,6 +175,7 @@ function persistDay(entry) {
         closedTrafficRead: Boolean(entry.closedTrafficRead),
         traffic: entry.traffic,
         trafficBase: entry.trafficBase || null,
+        trafficRead: entry.trafficRead || 0,
         // In flows.db since UU-C-062. An old file that still has a non-empty array is
         // migrated on restore.
         flows: [],
@@ -356,6 +367,7 @@ function restore() {
           end: Number(entry.end),
           traffic: entry.traffic || [],
           trafficBase: entry.trafficBase || null,
+          trafficRead: entry.trafficRead || 0,
           flowCount,
           buckets: entry.buckets || [],
           bucketSpans: entry.bucketSpans || [],
@@ -411,6 +423,7 @@ function dayFromFile(dayKey, entry, flowDays) {
     end: Number(entry.end),
     traffic: entry.traffic || [],
     trafficBase: entry.trafficBase || null,
+    trafficRead: entry.trafficRead || 0,
     flowCount: flowDays.get(dayKey)?.count || 0,
     buckets: entry.buckets || [],
     bucketSpans: entry.bucketSpans || [],
@@ -568,14 +581,14 @@ export async function loadDay(dayKey, start, end, { mode = "read" } = {}) {
       // "not placed" for the minutes before the next bucket (UU-C-044).
       dayClosed
         ? readClosedDayTraffic(start, end)
-        : unifi.getTraffic(start - 1, bucketsThrough() > start ? Math.min(fetchTo, bucketsThrough()) : fetchTo),
+        : fetchTotal(start, bucketsThrough() > start ? Math.min(fetchTo, bucketsThrough()) : fetchTo),
       unifi.getTrafficFlows({ startMs: flowFrom, endMs: fetchTo }).then((rows) => rows.map(toCachedFlow)),
     ]);
     // A closed day is read whole and replaces whatever partial traffic we had; an
     // open day accumulates. See readClosedDayTraffic for why.
     const { traffic, trafficBase } = dayClosed
       ? { traffic: keepLargerDay(cur.traffic, trafficRows), trafficBase: null }
-      : openDayTraffic(dayKey, cur, trafficRows, now);
+      : openTotal(cur, trafficRows, now);
     // Whole-day pass: a bare-IP flow borrows a name from another flow in the same day
     // where UniFi resolved that address. Run after the merge so the table is complete.
     // Always merge flows, even on a full refetch. UniFi drops flow history days before
@@ -610,6 +623,7 @@ export async function loadDay(dayKey, start, end, { mode = "read" } = {}) {
       end,
       traffic,
       trafficBase,
+      trafficRead: TRAFFIC_READ,
       flowCount,
       buckets: cur.buckets || [],
       bucketSpans: cur.bucketSpans || [],
@@ -722,12 +736,6 @@ function fitBucketsToTotals(entry) {
     .filter((r) => r[4] + r[5] > 0);
 }
 
-function trafficTotal(rows) {
-  let n = 0;
-  for (const c of rows || []) for (const u of c.usage) n += u.totalBytes || u.bytesRx + u.bytesTx;
-  return n;
-}
-
 // A finished day only ever gains: re-reading it can add the midnight hour the old reads
 // missed, but UniFi also ages days out, and near its retention edge a re-read returns
 // less. On 2026-09-22 a re-read of Sep 15 came back 31.9 GB against 43.1 GB stored —
@@ -741,26 +749,6 @@ function trafficTotal(rows) {
 const RESET_RATIO = 0.5;
 const RESET_MIN_BYTES = 100e6;
 const GLITCH_MS = 30 * 60 * 1000;
-function addTraffic(a, b) {
-  const byMac = new Map();
-  for (const rows of [a, b]) {
-    for (const c of rows || []) {
-      const mac = c.client?.mac;
-      const cur = byMac.get(mac) || { client: c.client, usage: new Map() };
-      for (const u of c.usage || []) {
-        const k = `${u.appId}|${u.catId}`;
-        const x = cur.usage.get(k) || { ...u, bytesRx: 0, bytesTx: 0, totalBytes: 0, activitySeconds: 0 };
-        x.bytesRx += u.bytesRx || 0;
-        x.bytesTx += u.bytesTx || 0;
-        x.totalBytes += u.totalBytes || (u.bytesRx || 0) + (u.bytesTx || 0);
-        x.activitySeconds += u.activitySeconds || 0;
-        cur.usage.set(k, x);
-      }
-      byMac.set(mac, cur);
-    }
-  }
-  return [...byMac.values()].map((c) => ({ client: c.client, usage: [...c.usage.values()] }));
-}
 export function openDayTraffic(dayKey, cur, fresh, now = Date.now()) {
   const base = cur.trafficBase || null;
   const had = trafficTotal(cur.traffic);
@@ -796,6 +784,14 @@ function bucketsThrough() {
 // this runs on every warm and every snapshot; a gap longer than BUCKET_REACH_MS (the app
 // closed for more than a day) cannot be recovered and stays an explicit gap.
 let bucketRefresh = null;
+
+// Forgets a day's 5-minute rows that were read by the wrong window rules. The hours come back from
+// readHourlyHistory once the day is over.
+function dropFineRows(entry) {
+  entry.buckets = (entry.buckets || []).filter((r) => r[7]);
+  entry.bucketSpans = [];
+  entry.fineSpans = [];
+}
 export async function refreshBuckets({ full = false } = {}) {
   if (bucketRefresh) return bucketRefresh;
   bucketRefresh = (async () => {
@@ -809,13 +805,14 @@ export async function refreshBuckets({ full = false } = {}) {
       (e) => e.end > reach && (e.buckets || []).length && Number(e.bucketVersion || 0) < BUCKET_VERSION
     );
     const from = full || stale ? reach : Math.max(reach, bucketsThrough() - BUCKET_SETTLE_MS);
-    const { rows, from: f, to } = await fetchBuckets(from, now);
+    const { rows, from: f, to, exact } = await fetchBuckets(from, now);
     if (!(to > f)) return { rows: 0 };
     const touched = new Set();
     for (const entry of days.values()) {
       const a = Math.max(entry.start, f);
       const b = Math.min(entry.end, to);
       if (!(b > a) || !entry.fetchedAt) continue;
+      if (exact && Number(entry.bucketVersion || 0) < BUCKET_VERSION) dropFineRows(entry);
       const mine = rows.filter((r) => r[0] >= a && r[0] < b);
       // Replace, never add, inside the span just read: a full refresh must not double.
       const kept = (entry.buckets || []).filter((r) => r[0] < a || r[0] >= b);
@@ -830,9 +827,9 @@ export async function refreshBuckets({ full = false } = {}) {
     // under a 2.99 GB header. Re-read it up to exactly `to`.
     for (const entry of touched) {
       if (entry.end <= to) continue;
-      const traffic = await unifi.getTraffic(entry.start - 1, to);
+      const traffic = await fetchTotal(entry.start, to);
       if (traffic.length) {
-        entry.traffic = traffic;
+        Object.assign(entry, openTotal(entry, traffic, now), { trafficRead: TRAFFIC_READ });
         entry.coveredThrough = Math.max(entry.coveredThrough || 0, to);
       }
     }
@@ -857,21 +854,24 @@ export async function refreshBuckets({ full = false } = {}) {
 // Hourly detail and the correct total for a finished day, once. A closed day does not
 // change, so this is read a single time per day (or again on "Refetch everything").
 // Bumped when the history read changes, so days already read the old way are read once
-// more. 2 = anchored 12 h back, recovering the early-morning hours (UU-F-048).
-const HOURLY_VERSION = 2;
+// more. 2 = anchored 12 h back, recovering the early-morning hours (UU-F-048). 3 = by Network 11's
+// window rules, putting 13:00-19:00 back (UU-F-160).
+const HOURLY_VERSION = 3;
 
 export async function readHourlyHistory(dayKey, { full = false } = {}) {
   const entry = days.get(dayKey);
   if (!entry?.fetchedAt || entry.end > Date.now()) return;
   if (Number(entry.hourlyRead) >= HOURLY_VERSION && !full) return;
   try {
-    const { rows, blockEnd, traffic } = await fetchHourly(entry.start, entry.end);
-    if (!traffic.length) {
-      // UniFi no longer has this day at all; keep what we stored.
+    const { rows, blockEnd, traffic, aged, exact, withHourBefore } = await fetchHourly(entry.start, entry.end);
+    if (!traffic.length || aged) {
+      // UniFi no longer has this day, or no longer hour by hour; keep what we stored.
       entry.hourlyRead = HOURLY_VERSION;
       persistDay(entry);
       return;
     }
+    if (exact && Number(entry.bucketVersion || 0) < BUCKET_VERSION) dropFineRows(entry);
+    entry.bucketVersion = BUCKET_VERSION;
     const fine = (entry.buckets || []).filter((r) => !r[7]);
     const fineSpans = entry.fineSpans || [];
     // The hourly read of a finished day is final. 5-minute rows fetched earlier can
@@ -923,7 +923,7 @@ export async function readHourlyHistory(dayKey, { full = false } = {}) {
       if (list[0][0] < blockEnd) for (const x of list) out.push(x);
     }
     const hourly = out.filter((r) => r[7]);
-    const kept = keepLargerDay(entry.traffic, traffic);
+    const kept = finishedTotal(entry.traffic, traffic, withHourBefore);
     if (kept !== traffic) {
       console.warn(
         `hourly ${dayKey}: UniFi now reports ${trafficTotal(traffic)} bytes, stored ${trafficTotal(entry.traffic)}; keeping the stored total`

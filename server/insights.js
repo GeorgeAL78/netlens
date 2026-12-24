@@ -1,4 +1,6 @@
 import * as db from "./db.js";
+import { addressHolder, blockedEnds } from "./rules.js";
+import { makerName } from "./oui.js";
 
 // Views over the live samples and the System Log (UU-C-056): gateway/WAN strip, equipment
 // health, Wi-Fi quality per client, threats. Everything reads SQLite only — like
@@ -50,7 +52,11 @@ export function names() {
   for (const c of db.listStoredClients()) if (c.mac) byMac.set(String(c.mac).toLowerCase(), c.name || c.hostname || c.mac);
   for (const [m, n] of db.siemNamesByMac()) if (!byMac.has(m)) byMac.set(m, n);
   for (const d of db.latestDeviceSamples()) if (d.mac && d.name) byMac.set(d.mac, d.name);
-  return (mac) => byMac.get(String(mac || "").toLowerCase()) || mac || null;
+  // Nobody named it: its maker, when the address gives one (UU-C-324).
+  return (mac) => {
+    const known = byMac.get(String(mac || "").toLowerCase());
+    return (known && known !== mac ? known : makerName(mac)) || known || mac || null;
+  };
 }
 
 // ---- gateway / WAN strip --------------------------------------------------------------
@@ -664,8 +670,8 @@ export function networkTimeline(days, now) {
 
 function roamsFor(start, end, mac) {
   return db
-    .querySiemEvents(start, end, mac || null)
-    .filter((e) => e.kind === "log" && /ROAMED/.test(e.data?.key || ""))
+    .logEvents(start, end, { mac, has: "ROAMED" })
+    .filter((e) => /ROAMED/.test(e.data?.key || ""))
     .map((e) => ({ ts: e.ts, mac: e.mac, msg: e.data?.msg || null, via: e.data?.via || null }));
 }
 
@@ -1130,7 +1136,7 @@ export function inboundFixed(d) {
     inbound: true,
     inNetwork: d.outNetwork,
     outNetwork: d.inNetwork,
-    source: { ...s, ip: t.ip, network: t.network || s.network, subnet: t.subnet || s.subnet },
+    source: { ...s, ip: t.ip, port: t.port ?? null, network: t.network || s.network, subnet: t.subnet || s.subnet },
     destination: { name: null, domain: null, ip: s.ip, port: s.port, region: s.region, zone: null, network: null },
     domain: null,
   };
@@ -1166,24 +1172,28 @@ function ruleNames() {
 }
 
 export function threats(start, end) {
-  const rows = db.querySiemEvents(start, end, null).filter((e) => e.kind === "log" && /security/i.test(e.category || ""));
+  const rows = db.logEvents(start, end, { category: "security" });
   // Signatures read from the matching flow records (UU-C-071); none for firewall blocks.
   const sigs = db.ipsDetails(start, end);
   const currentRuleName = ruleNames();
+  const clients = db.listStoredClients();
+  const nameOf = names();
   const items = rows.map((e) => {
     const p = e.data?.params || {};
     const firewall = /TRAFFIC_BLOCKED/.test(e.data?.key || "");
     const ips = withDirection(inboundFixed(sigs.get(e.uid) || null));
+    // UniFi names the device in some events and gives only its address in others (UU-F-170).
+    const mac = String(ips?.source?.mac || p.SRC_CLIENT?.i || addressHolder(clients, p.SRC_IP?.i, e.ts)?.mac || "").toLowerCase() || null;
     return {
       uid: e.uid,
       ts: e.ts,
+      mac,
       kind: firewall ? "Firewall block" : "Threat blocked",
       severity: e.data?.severity || null,
       // The blocked connection's full record (UU-C-077), for the detail panel.
       detail: ips,
       title: e.name,
-      source: p.SRC_CLIENT?.n || p.SRC_IP?.n || null,
-      target: p.DST_CLIENT?.n || p.DST_IP?.n || null,
+      ...blockedEnds({ logSource: p.SRC_CLIENT?.n || (mac && nameOf(mac)) || p.SRC_IP?.n || null, logTarget: p.DST_CLIENT?.n || p.DST_IP?.n || null, detail: ips }),
       policy: currentRuleName(p.TRIGGER) || ips?.policy || null,
       // The name the rule had when it fired.
       logged: p.TRIGGER?.n || null,

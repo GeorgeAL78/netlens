@@ -116,6 +116,12 @@ export async function listDpiCatalog() {
   };
 }
 
+// UniFi Network's major version (10, 11...). The traffic endpoint's window rules depend on it.
+export async function getNetworkMajor() {
+  const info = await request("/proxy/network/integration/v1/info");
+  return parseInt(info?.applicationVersion, 10) || 0;
+}
+
 export async function getTraffic(startMs, endMs, mac) {
   const { site } = config();
   const qs = `start=${startMs}&end=${endMs}&includeUnidentified=true`;

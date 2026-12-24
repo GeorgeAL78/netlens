@@ -27,3 +27,17 @@ export function makerOf(mac) {
   const t = table || load();
   return t.get(hex.slice(0, 9)) || t.get(hex.slice(0, 7)) || t.get(hex.slice(0, 6)) || null;
 }
+
+// A name for a device nobody named (UU-C-324): its maker and the end of its address, "Tuya Smart
+// device a1:b2". Null for a private address, which says nothing about the maker.
+export function makerName(mac) {
+  const maker = shortMaker(makerOf(mac));
+  return maker ? `${maker} device ${String(mac).toLowerCase().slice(-5)}` : null;
+}
+
+// "Tuya Smart Inc." -> "Tuya Smart"; "Espressif Inc." -> "Espressif".
+export function shortMaker(maker) {
+  const words = String(maker || "").replace(/\(.*?\)/g, " ").split(/[,\s]+/).filter(Boolean);
+  while (words.length > 1 && /^(inc|incorporated|ltd|limited|llc|co|corp|corporation|company|gmbh|ag|sa|bv|b\.v|s\.a|corporate|international|technology|technologies|electronics|systems)\.?$/i.test(words[words.length - 1])) words.pop();
+  return words.slice(0, 3).join(" ") || null;
+}

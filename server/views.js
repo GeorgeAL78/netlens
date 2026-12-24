@@ -1,10 +1,12 @@
 import * as db from "./db.js";
 import * as insights from "./insights.js";
-import { sessionize } from "./classify.js";
+import { sessionize, asnOwnerForIp } from "./classify.js";
+import { perHour, isAnswer, peakDay } from "./rules.js";
 import * as wifijoins from "./wifijoins.js";
 import * as wifiproblems from "./wifiproblems.js";
 import * as cablelinks from "./cablelinks.js";
-import { groupGuests } from "./guests.js";
+import { groupGuests, guestKind } from "./guests.js";
+import { makerOf } from "./oui.js";
 import * as flowstore from "./flowstore.js";
 
 // Read-only views for the redesigned interface (UU-C-087): the day grid, the network map and
@@ -340,6 +342,22 @@ export let lastTimings = [];
 // The period's blocked total from the same insights.threats call, so the Overview's "Blocked"
 // count does not build every incident a second time (UU-C-215).
 export let lastThreats = null;
+// What an unknown device most likely is (UU-C-324), from its address and where it is plugged in.
+function aboutUnknown(d, nameOf) {
+  const maker = makerOf(d.mac);
+  const smart = /tuya|espressif|shelly|sonoff|itead|ring llc|wyze|tp-link|kasa|ge lighting|signify|ikea/i.test(maker || "");
+  if (maker && !guestKind(d.mac, maker, d.wired)) return `Made by ${maker}${smart ? ", so probably a smart plug, bulb, camera or sensor" : ""}.`;
+  if (guestKind(d.mac, maker, d.wired)) {
+    const at = db.lastWiredPlace(d.mac);
+    const host = at ? db.wiredOnPortAt(at.ap_mac, at.port, at.ts + 1).map((r) => r.mac).find((m) => m !== d.mac && !guestKind(m, null, true)) : null;
+    return host ? `Probably a container or virtual machine on ${nameOf(host)}: it shares its port and has a made-up address.` : "Probably a container or virtual machine: it is wired and has a made-up address.";
+  }
+  return "It hides its real address, as phones, tablets and laptops do, so its maker is unknown.";
+}
+
+// The words a note ends with for its period.
+export const whenWords = (days, today) => (today ? "today" : days ? `in these ${days} days` : "that day");
+
 function lapper() {
   const laps = [];
   let t0 = performance.now();
@@ -353,7 +371,7 @@ function lapper() {
 
 export function findings({ bundle, start, end, now, lostSpans, clock, appName, catName = () => "", dayKey, today, days }) {
   const lap = lapper();
-  const when = today ? "today" : days ? `in these ${days} days` : "that day";
+  const when = whenWords(days, today);
   const nameOf = insights.names();
   const out = [];
   const totalDay = bundle.traffic.reduce((n, c) => n + c.usage.reduce((m, u) => m + (u.totalBytes || u.bytesRx + u.bytesTx), 0), 0);
@@ -515,19 +533,23 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
     const share = totalDay ? ` — ${Math.round((top.bytes / totalDay) * 100)}% of ${days ? "all" : "the day's"} traffic` : "";
     // A burst reads as one; a device busy all day (a torrent box) reads as the day's total.
     const burst = minutes <= 180;
+    // Over several days, the day that carried most of it says more than the stretch (UU-F-171).
+    const peak = days && !burst && plumbing(top.app, "") ? peakDay(hourly) : null;
     out.push({
       id: `burst-${top.mac}-${top.start}`,
       kind: "usage",
       level: "info",
-      ts: top.start,
+      ts: peak ? start + peak.index * 24 * HOUR : top.start,
       // Name the app only when it is one (not "of Unidentified", UU-C-127).
       title: burst
         ? `${nameOf(top.mac)} moved ${fmtGB(top.bytes)} in ${minutes} minutes`
         : plumbing(top.app, "")
-          ? `${nameOf(top.mac)} moved ${fmtGB(top.bytes)} in one long stretch ${when}`
+          ? peak
+            ? `${nameOf(top.mac)} moved ${fmtGB(peak.bytes)} on ${new Date(start + peak.index * 24 * HOUR + 12 * HOUR).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}`
+            : `${nameOf(top.mac)} moved ${fmtGB(top.bytes)} in one long stretch ${when}`
           : `${nameOf(top.mac)} used ${fmtGB(top.bytes)} of ${top.app} ${when}`,
       text:
-        (burst ? `${clock(top.start)} – ${clock(top.end)}${plumbing(top.app, "") ? "" : `, ${top.app}`}${share}.` : `Busy for ${Math.round(minutes / 60)} hours${share}.`) +
+        (burst ? `${clock(top.start)} – ${clock(top.end)}${plumbing(top.app, "") ? "" : `, ${top.app}`}${share}.` : peak ? `That one day was ${Math.round((peak.bytes / Math.max(1, totalDay)) * 100)}% of all traffic ${when}.` : `Busy for ${Math.round(minutes / 60)} hours${share}.`) +
         (top.app === "Unidentified" ? " UniFi can't see what it is — encrypted traffic, for example a WireGuard VPN." : ""),
       mac: top.mac,
       hourly,
@@ -586,6 +608,7 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
     const p = d.problems[0];
     const aps = p.aps.map((a) => a.name).join(", ");
     out.push({
+      about: d.joins ? undefined : aboutUnknown({ mac: d.mac, wired: false }, nameOf),
       id: `join-${d.mac}`,
       kind: "wifi",
       level: "warn",
@@ -593,13 +616,15 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
       title: `${d.name} ${JOIN_PHRASE[p.key]} ${p.n} time${p.n === 1 ? "" : "s"} ${when}`,
       text: `${aps ? `On ${aps}. ` : ""}${d.joins} successful join${d.joins === 1 ? "" : "s"}. ${p.hint}`,
       mac: d.mac,
+      joins: d.joins,
     });
   }
 
   lap("joins");
   // DNS lookups timing out, from the access points' own logs (UU-C-299): worth a look when it
   // happened on 3+ occasions and 10+ lookups in the period; one-offs stay on the device page.
-  for (const d of wifiproblems.summary(start, end)) {
+  const troubles = wifiproblems.summary(start, end);
+  for (const d of troubles) {
     if (!(d.dnsEvents >= 3 && d.timeouts >= 10)) continue;
     out.push({
       id: `dns-${d.mac}`,
@@ -613,7 +638,7 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
   }
   // Band steering refused (UU-C-304): the access point keeps asking a device on a weak signal to
   // move to a better one and it says no — worth a look at 5+ refusals making up most answers.
-  for (const d of wifiproblems.summary(start, end)) {
+  for (const d of troubles) {
     if (!(d.refused >= 5 && d.refused >= 0.8 * (d.refused + d.moved))) continue;
     out.push({
       id: `steer-${d.mac}`,
@@ -684,8 +709,7 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
       // Asleep or a bad link? A sleeping PC keeps its link at 10 Mbps (Wake-on-LAN) and moves
       // next to nothing; a real cable or port problem shows up while the device is busy.
       const mine = rowsOf.get(c.mac) || [];
-      const bytesIn = (a, b) => mine.reduce((n, r) => (r[0] >= a && r[0] < b ? n + r[4] + r[5] : n), 0);
-      const spans = c.lowSpans.map((sp) => ({ ...sp, perHour: bytesIn(sp.from, sp.to) / Math.max(1, (sp.to - sp.from) / HOUR) }));
+      const spans = c.lowSpans.map((sp) => ({ ...sp, perHour: perHour(mine, sp.from, sp.to) }));
       // A dozing PC wakes for mail and updates, up to about 200 MB an hour (UU-F-089). Somebody
       // working over a bad link moves far more.
       const busy = spans.filter((sp) => sp.perHour > IN_USE_BYTES_PER_HOUR);
@@ -838,17 +862,21 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
     else groups.set(k, { it, n: 1 });
   }
   for (const { it, n } of [...groups.values()].slice(0, 5)) {
+    const owner = isAnswer(it.detail) ? asnOwnerForIp(it.target) : "";
     const outsideRepeat = n >= 3 && /^\d+\.\d+\.\d+\.\d+$/.test(it.source || "");
     out.push({
       id: `threat-${it.uid}`,
       kind: "security",
-      level: "bad",
+      level: isAnswer(it.detail) ? "warn" : "bad",
       ts: it.ts,
       title: outsideRepeat
         ? `${it.source} tried ${n} times to reach ${it.domain || it.target || "your network"}`
-        : `Intrusion attempt${n > 1 ? `s (${n})` : ""} blocked: ${it.source || "a device"} → ${it.domain || it.target || "outside"}`,
-      text: it.signature ? `${it.signature}${it.note ? ` — ${it.note}` : ""}` : outsideRepeat ? "The same outside address was blocked repeatedly." : "UniFi blocked it; no connection details were caught for this one.",
+        : isAnswer(it.detail)
+          ? `Blocked: ${it.source || "a device"}'s connection to ${it.target}${owner ? ` (${owner})` : ""}${n > 1 ? `, ${n} times` : ""}`
+          : `Intrusion attempt${n > 1 ? `s (${n})` : ""} blocked: ${it.source || "a device"} → ${it.domain || it.target || "outside"}`,
+      text: isAnswer(it.detail) ? `Your device had contacted that server; UniFi blocked the answer because the address is on a list of suspicious ones${it.signature ? ` (${it.signature})` : ""}.` : it.signature ? `${it.signature}${it.note ? ` — ${it.note}` : ""}` : outsideRepeat ? "The same outside address was blocked repeatedly." : "UniFi blocked it; no connection details were caught for this one.",
       uid: it.uid,
+      mac: outsideRepeat ? undefined : it.mac || undefined,
       ip: outsideRepeat ? it.source : undefined,
     });
   }
@@ -867,7 +895,7 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
   // New devices: first seen by this installation today.
   const firstSeen = db.firstSeenSince ? db.firstSeenSince(start) : [];
   for (const d of firstSeen) {
-    out.push({ id: `new-${d.mac}`, kind: "device", level: "warn", ts: d.ts, title: `New device on your network: ${nameOf(d.mac)}`, text: `First seen ${days ? new Date(d.ts).toLocaleDateString() + " " : ""}${clock(d.ts)}${d.wired ? " on a wired port" : " on Wi-Fi"}. If you don't recognise it, block it from its page.`, mac: d.mac });
+    out.push({ id: `new-${d.mac}`, kind: "device", level: "warn", ts: d.ts, title: `New device on your network: ${nameOf(d.mac)}`, about: aboutUnknown(d, nameOf), text: `First seen ${days ? new Date(d.ts).toLocaleDateString() + " " : ""}${clock(d.ts)}${d.wired ? " on a wired port" : " on Wi-Fi"}. If you don't recognise it, block it from its page.`, mac: d.mac });
   }
 
   lap("newdevices");
@@ -1019,7 +1047,7 @@ export function findings({ bundle, start, end, now, lostSpans, clock, appName, c
   // Missing data.
   if (lostSpans.length) {
     const ms = lostSpans.reduce((n, s) => n + (Math.min(s.to, now) - s.from), 0);
-    if (ms >= HOUR) out.push({ id: "lost", kind: "data", level: "info", ts: lostSpans[0].from, title: `${Math.round(ms / HOUR)} h of this day were never saved`, text: "UniFi had already deleted that detail before NetLens could read it; those hours show as no data." });
+    if (ms >= HOUR) out.push({ id: "lost", kind: "data", level: "info", ts: lostSpans[0].from, title: days ? `${Math.round(ms / HOUR)} h of these ${days} days have no hourly detail` : `${Math.round(ms / HOUR)} h of this day have no hourly detail`, text: "UniFi no longer had it when NetLens read those hours, so they show as no data." });
   }
 
   const order = { bad: 0, warn: 1, info: 2 };

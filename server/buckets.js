@@ -1,4 +1,5 @@
 import * as unifi from "./unifi.js";
+import { BUCKET_MS, HOUR_MS, readCumulative, readHours, readSlices, readTotal } from "./trafficwindows.js";
 
 // Five-minute DPI buckets: how much each device sent to each app, and when.
 //
@@ -17,27 +18,9 @@ import * as unifi from "./unifi.js";
 //   * Cumulative windows from one fixed anchor do. Differencing F(anchor, t) at 5-minute
 //     steps reproduced the day total to the byte (513.4 MB, 134.82 GB) and put the
 //     download at 10:00-10:05, matching its flow records.
-export const BUCKET_MS = 5 * 60 * 1000;
+export { BUCKET_MS };
 // Stay inside UniFi's ~24 h of 5-minute data, with margin for a slow fetch.
 export const BUCKET_REACH_MS = 23 * 60 * 60 * 1000;
-
-function readCumulative(rows) {
-  const out = new Map();
-  for (const c of rows) {
-    const mac = c.client.mac;
-    for (const u of c.usage) {
-      out.set(`${mac}|${u.catId}|${u.appId}`, {
-        mac,
-        appId: u.appId,
-        catId: u.catId,
-        rx: u.bytesRx,
-        tx: u.bytesTx,
-        act: u.activitySeconds,
-      });
-    }
-  }
-  return out;
-}
 
 // Rows are [bucketStart, mac, appId, catId, bytesRx, bytesTx, activitySeconds, stepMs?];
 // stepMs is absent for 5-minute rows and HOUR_MS for hourly history.
@@ -45,10 +28,10 @@ export async function fetchBuckets(fromMs, toMs) {
   const from = Math.ceil(fromMs / BUCKET_MS) * BUCKET_MS;
   const to = Math.floor(toMs / BUCKET_MS) * BUCKET_MS;
   if (!(to > from)) return { rows: [], from, to: from };
-  // The endpoint rounds a window's start up to the next hour, so the anchor sits just
-  // before the hour containing `from`: an anchor inside that hour would silently drop
-  // the rest of it from every read. The same anchor for every read cancels out of the
-  // differences.
+  if (await exactWindows()) return { rows: await readSlices(unifi.getTraffic, from, to), from, to, exact: true };
+  // The rest is Network 10. It rounds a window's start up to the next hour, so the anchor sits
+  // just before the hour containing `from`: an anchor inside that hour would silently drop the
+  // rest of it from every read. The same anchor for every read cancels out of the differences.
   const anchor = Math.floor(from / (60 * 60 * 1000)) * 60 * 60 * 1000 - 1;
   let prev = readCumulative(await unifi.getTraffic(anchor, from));
   // DPI relabels traffic after the fact (Unknown becomes the real app), so a key's
@@ -99,42 +82,29 @@ export async function fetchBuckets(fromMs, toMs) {
       tx -= takeTx;
     }
   }
-  return { rows: rows.filter((r) => r[4] + r[5] > 0), from, to };
+  return { rows: rows.filter((r) => r[4] + r[5] > 0), from, to, exact: false };
 }
 
-export const HOUR_MS = 60 * 60 * 1000;
+export { HOUR_MS };
 
-// Hourly detail for a finished day, plus its correct total.
-//
-// Two measured rules of the endpoint shape this:
-//   * A window's START is rounded up to the next hour — even a start exactly on the hour
-//     drops that hour. Every day total stored before UU-C-043 began at midnight and so
-//     lacked 00:00-01:00 (0.7-13.3% of the day, 3.03 GB on Sep 19). The day's own total
-//     is read from midnight - 1 ms.
-//   * On older data, the first ~6 hours after a cumulative anchor come back as one lump.
-//     Anchored at midnight, 00-05 read as zero and 06:00 carried the block, so every
-//     past day showed a blank morning (UU-F-048). Anchored 12 h or 24 h earlier, those
-//     hours resolve individually and agree with each other exactly (Sep 20: 0.6 2.1 0.2
-//     0.6 1.5 2.6 1.5 GB for 00-06 either way). So the anchor sits 12 h back and the
-//     lead-in is subtracted.
-// Returns hourly rows and the day's raw traffic rows (its total, from midnight - 1).
-const LEAD_IN_MS = 12 * HOUR_MS;
+// Which window rules the console follows (server/trafficwindows.js). Asked again every hour, so an
+// upgrade of UniFi Network is noticed; an error is the caller's, since nothing can be read then.
+let rules = null;
+async function exactWindows() {
+  if (!rules || Date.now() - rules.at > HOUR_MS) rules = { at: Date.now(), exact: (await unifi.getNetworkMajor()) >= 11 };
+  return rules.exact;
+}
 
+// A day's total from its midnight up to `to`.
+export async function fetchTotal(start, to) {
+  return readTotal(unifi.getTraffic, await exactWindows(), start, to);
+}
+
+// Hourly rows and total of a finished day.
 export async function fetchHourly(dayStart, dayEnd) {
-  const anchor = dayStart - LEAD_IN_MS - 1;
-  let prev = readCumulative(await unifi.getTraffic(anchor, dayStart - 1));
-  const rows = [];
-  for (let t = dayStart + HOUR_MS; t <= dayEnd; t += HOUR_MS) {
-    const cur = readCumulative(await unifi.getTraffic(anchor, t - 1));
-    for (const [k, c] of cur) {
-      const p = prev.get(k);
-      const rx = Math.max(0, c.rx - (p?.rx || 0));
-      const tx = Math.max(0, c.tx - (p?.tx || 0));
-      if (rx + tx <= 0) continue;
-      rows.push([t - HOUR_MS, c.mac, c.appId, c.catId, rx, tx, Math.max(0, c.act - (p?.act || 0)), HOUR_MS]);
-    }
-    prev = cur;
-  }
-  const traffic = await unifi.getTraffic(dayStart - 1, dayEnd - 1);
-  return { rows, blockEnd: dayStart, traffic };
+  const exact = await exactWindows();
+  const out = await readHours(unifi.getTraffic, exact, dayStart, dayEnd);
+  // What the total read as before UU-C-320, to recognise a stored one that is too high.
+  const withHourBefore = exact && !out.aged ? await unifi.getTraffic(dayStart - 1, dayEnd - 1000) : null;
+  return { ...out, exact, withHourBefore };
 }

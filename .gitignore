@@ -10,3 +10,6 @@ release/
 build-resources/
 
 export/
+
+# The owner's floor plans: private, never published.
+schematics/

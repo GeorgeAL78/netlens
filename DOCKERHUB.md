@@ -34,8 +34,9 @@ Source, issues and full documentation: **https://github.com/GeorgeAL78/netlens**
 
 ## Features
 
-- **Overview** — today's findings in plain language: big transfers, weak Wi-Fi, slow links, blocked
-  threats, new devices, equipment problems.
+- **Overview** — one card per device in plain language: what needs you, what is worth knowing, and
+  history. Big transfers, weak Wi-Fi, slow links, blocked threats, new devices, equipment problems;
+  and whether a Wi-Fi change helped, before and after.
 - **Activity › Timeline** — devices × hours: when each device was busy, roamed or got blocked.
 - **Network › Map** — a card per gateway, switch and access point with ports, Wi-Fi band and signal, VMs and containers under their host; each port's traffic, busiest 5 minutes and dropped packets; the network at any time in the last 90 days, and its history.
 - **Network › Wi-Fi** — each radio's channel, load and interference, channel suggestions from UniFi's RF scans, the nearby networks loud enough to share your channels (sifted from hundreds), and every Wi-Fi device's signal, band, roams and failed joins.

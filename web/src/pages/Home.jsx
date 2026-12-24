@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { api, bytes, clock, go, href, shortDate, speed, todayKey, useApi, wanNow, splitTip } from "../lib.js";
-import { Bars, DayStep, Failed, Loading, levelColor, Bytes, Split } from "../ui.jsx";
+import { api, bytes, clock, go, href, speed, todayKey, useApi, wanNow, splitTip } from "../lib.js";
+import { Bars, DayStep, Failed, Loading, Bytes, Split } from "../ui.jsx";
 import { LiveMini } from "../live.jsx";
 
-// Home — the feed (UU-C-087): what happened today, in plain language, each finding linking
-// to the place that shows it in full.
+// Home: what happened, in plain language (UU-C-087). One card per device, in three groups
+// (UU-C-323): what needs you, what is worth knowing, and history, folded. The server groups the
+// notes (server/overview.js); each opens to its details and links to the place that shows it in full.
 
 const FILTERS = [
   ["all", "All"],
@@ -13,7 +14,10 @@ const FILTERS = [
   ["security", "Protection"],
   ["equipment", "Network"],
 ];
-const TAG = { alert: "LIMIT", usage: "ACTIVITY", wifi: "WI-FI", wired: "WIRED", security: "PROTECTION", device: "NEW DEVICE", equipment: "NETWORK", data: "DATA" };
+const GROUPS = [
+  ["needs", "Needs you"],
+  ["know", "Worth knowing"],
+];
 
 function actionsFor(f, date, days) {
   const a = [];
@@ -43,24 +47,118 @@ const RANGES = [
   ["90", "90 days"],
 ];
 
+const dayOnly = (ts) => new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+// "Did it help?": a Wi-Fi setting changed in UniFi, and its devices before and after.
+function Change({ c }) {
+  const word = { better: "Better", worse: "Worse", same: "Same" };
+  return (
+    <article className="card change">
+      <div className="ocard-head">
+        <h3>Did it help? {c.title}</h3>
+        <span className="dim small">{c.on.join(" and ")} · {dayOnly(c.at)} · {c.days} days before and after</span>
+      </div>
+      <table className="t">
+        <thead><tr><th>Device</th><th>Before</th><th>After</th><th>Result</th></tr></thead>
+        <tbody>
+          {c.devices.flatMap((d) => d.rows.map((r) => (
+            <tr key={d.mac + r.what}>
+              <td><a href={href("device", d.mac)}>{d.name}</a><span className="dim small block">{r.what}</span></td>
+              <td className="mono">{r.before}{r.unit}</td>
+              <td className="mono">{r.after}{r.unit}</td>
+              <td className={r.result === "better" ? "ok" : r.result === "worse" ? "bad" : "dim"}>{word[r.result]}</td>
+            </tr>
+          )))}
+        </tbody>
+      </table>
+    </article>
+  );
+}
+
+function NoteBody({ f, date, days, hide }) {
+  return (
+    <div className="onote-body">
+      {f.text && <p>{f.text}</p>}
+      {f.list && (
+        <div className="rows">
+          {f.list.map((x, i) => (
+            <div key={i} className="row" style={{ gridTemplateColumns: "22px minmax(0, 1fr) auto", cursor: "default" }}>
+              <span className="dim small mono">{i + 1}</span>
+              <span className="stack">
+                {x.mac ? <a href={href("device", x.mac, { d: date })} className="ellipsis">{x.label}</a> : <span className="ellipsis">{x.label}</span>}
+                {x.sub && <span className="dim small ellipsis">{x.sub}</span>}
+              </span>
+              <span className="mono small" style={{ textAlign: "right" }}>{/^[\d.]+ [KMGT]?B$/.test(String(x.value)) ? <Bytes text={x.value} /> : x.value}<Split down={x.down} up={x.up} /></span>
+            </div>
+          ))}
+        </div>
+      )}
+      {f.hourly && (
+        <Bars
+          short
+          items={f.hourly.map((v, i) => ({
+            value: v,
+            // One bar per hour for a day, per day for a range (UU-C-127).
+            tip: `${f.barDays ? `day ${i + 1} of ${f.barDays}` : `${String(i).padStart(2, "0")}:00`} · ${bytes(v)}${splitTip(f.hourlyDown?.[i], f.hourlyUp?.[i])}`,
+            color: !f.barDays && f.span && new Date(f.span.from).getHours() === i ? "var(--cell-5)" : "var(--cell-2)",
+          }))}
+        />
+      )}
+      <div className="chips">
+        {actionsFor(f, date, days).map((a) => (
+          <a key={a.label} className="btn small" href={a.to}>{a.label}</a>
+        ))}
+        <button className="btn small quiet" style={{ marginLeft: "auto" }} title="Don't show this again — it comes back if it gets worse" onClick={() => hide(f)}>Hide</button>
+      </div>
+    </div>
+  );
+}
+
+function Note({ f, short, open, ...rest }) {
+  return (
+    <details className="onote" open={open}>
+      <summary>
+        <span className="onote-title">{short}{f.about && <span className="dim small block">{f.about}</span>}</span>
+        <span className="dim small mono">{rest.days ? dayOnly(f.ts) : clock(f.ts)}</span>
+      </summary>
+      <NoteBody f={f} {...rest} />
+    </details>
+  );
+}
+
+function Card({ c, byId, ...rest }) {
+  const items = c.items.map((i) => ({ ...i, f: byId.get(i.id) })).filter((i) => i.f);
+  const bad = items.some((i) => i.f.level === "bad");
+  const to = c.mac ? href("device", c.mac, { d: rest.date }) : c.device ? href("network", null, { n: c.device }) : null;
+  return (
+    <article className={`finding ocard lv-${c.group === "needs" ? (bad ? "bad" : "warn") : "none"}`}>
+      {!c.single && (
+        <div className="ocard-head">
+          <h3>{to ? <a href={to}>{c.title}</a> : c.title}</h3>
+          {items.length > 1 && <span className="dim small">{items.length} notes</span>}
+        </div>
+      )}
+      <div className="onotes">
+        {items.map((i) => <Note key={i.id} f={i.f} short={i.short} open={c.group === "needs" && items.length === 1} {...rest} />)}
+      </div>
+    </article>
+  );
+}
+
 export default function Home({ route }) {
   const days = ["3", "7", "14", "30", "90"].includes(route.query.r) ? route.query.r : null;
   const date = route.query.d || todayKey();
   const picked = !days && route.query.d && route.query.d !== todayKey();
   const range = days || (picked ? "day" : "today");
   const [filter, setFilter] = useState("all");
-  // Seriousness and topic are separate questions, so they combine (UU-C-200).
-  const [onlyLook, setOnlyLook] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const path = days ? `/api/findings?days=${days}` : `/api/findings?date=${date}`;
   const { data, error, loading, reload } = useApi(path, range === "today" || days ? 5 * 60 * 1000 : 0);
-  const list = (data?.findings || []).filter((f) => {
-    if (onlyLook && f.level === "info") return false;
-    if (filter === "all") return true;
-    if (filter === "link") return f.kind === "wifi" || f.kind === "wired" || f.kind === "device";
-    return f.kind === filter;
-  });
-  const look = (data?.findings || []).filter((f) => f.level !== "info").length;
+  const inTopic = (f) => filter === "all" || (filter === "link" ? ["wifi", "wired", "device"].includes(f.kind) : f.kind === filter);
+  const byId = new Map((data?.findings || []).map((f) => [f.id, f]));
+  const cards = (data?.cards || []).filter((c) => c.items.some((i) => byId.has(i.id) && inTopic(byId.get(i.id))));
+  const history = cards.filter((c) => c.group === "history");
+  const changes = filter === "all" || filter === "link" ? data?.changes || [] : [];
   // "Don't show this again" (UU-C-189), kept on the server; it comes back if it gets worse.
   const hide = (f, hidden = true) =>
     api("/api/findings/hidden", { method: "POST", body: JSON.stringify({ key: f.hideKey, level: f.level, title: f.title, hidden }) })
@@ -93,64 +191,32 @@ export default function Home({ route }) {
         <div className="split" style={{ gap: 28 }}>
           <div className="main" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <div className="finding-filters">
-              <button className={`btn look ${onlyLook ? "on" : ""}`} aria-pressed={onlyLook} onClick={() => setOnlyLook((v) => !v)}>
-                Needs attention{look ? ` · ${look}` : ""}
-              </button>
               <div className="seg" role="group" aria-label="Topic">
                 {FILTERS.map(([id, label]) => (
                   <button key={id} className={filter === id ? "on" : ""} onClick={() => setFilter(id)}>{label}</button>
                 ))}
               </div>
             </div>
-            {!list.length && <div className="card empty">{onlyLook ? `Nothing needs attention${filter !== "all" ? " here" : ""}.` : `Nothing to report${filter !== "all" ? " here" : ""} — a quiet ${data.today ? "day so far" : "day"}.`}</div>}
-            {list.map((f) => (
-              <article key={f.id} className={`finding lv-${f.level}`}>
-                <div className="meta">
-                  <span className="tag" style={{ color: levelColor[f.level] }}>
-                    {f.level === "info" ? TAG[f.kind] || "NOTE" : "NEEDS ATTENTION"}
-                  </span>
-                  <span>·</span>
-                  <span>{f.level === "info" ? "" : `${TAG[f.kind] || ""} · `}{days ? shortDate(f.ts) : clock(f.ts)}</span>
+            {changes.map((c) => <Change key={c.id} c={c} />)}
+            {!cards.length && <div className="card empty">{`Nothing to report${filter !== "all" ? " here" : ""} — a quiet ${data.today ? "day so far" : "day"}.`}</div>}
+            {cards.length > 0 && !cards.some((c) => c.group === "needs") && <div className="dim small">Nothing needs you{filter !== "all" ? " here" : ""}.</div>}
+            {GROUPS.map(([id, label]) => {
+              const some = cards.filter((c) => c.group === id);
+              return some.length ? (
+                <section key={id} className="ogroup" aria-label={label}>
+                  <h2>{label} <span className="dim small">{some.length}</span></h2>
+                  {some.map((c) => <Card key={c.id} c={c} byId={byId} date={date} days={days} hide={hide} />)}
+                </section>
+              ) : null;
+            })}
+            {history.length > 0 && (
+              <details className="card ohistory" open={history.length === cards.length || undefined}>
+                <summary><b>Just history</b> <span className="dim small">{history.length} · updates, your own rules, top devices and apps</span></summary>
+                <div className="onotes">
+                  {history.flatMap((c) => c.items).filter((i) => byId.has(i.id)).map((i) => <Note key={i.id} f={byId.get(i.id)} short={byId.get(i.id).title} date={date} days={days} hide={hide} />)}
                 </div>
-                <h3>{f.title}</h3>
-                {f.text && <p>{f.text}</p>}
-                {f.list && (
-                  <div className="rows">
-                    {f.list.map((x, i) => (
-                      <div key={i} className="row" style={{ gridTemplateColumns: "22px minmax(0, 1fr) auto", cursor: "default" }}>
-                        <span className="dim small mono">{i + 1}</span>
-                        <span className="stack">
-                          {x.mac ? <a href={href("device", x.mac, { d: date })} className="ellipsis">{x.label}</a> : <span className="ellipsis">{x.label}</span>}
-                          {x.sub && <span className="dim small ellipsis">{x.sub}</span>}
-                        </span>
-                        <span className="mono small" style={{ textAlign: "right" }}>{/^[\d.]+ [KMGT]?B$/.test(String(x.value)) ? <Bytes text={x.value} /> : x.value}<Split down={x.down} up={x.up} /></span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {f.hourly && (
-                  <Bars
-                    short
-                    items={f.hourly.map((v, i) => ({
-                      value: v,
-                      // One bar per hour for a day, per day for a range (UU-C-127).
-                      tip: `${f.barDays ? `day ${i + 1} of ${f.barDays}` : `${String(i).padStart(2, "0")}:00`} · ${bytes(v)}${splitTip(f.hourlyDown?.[i], f.hourlyUp?.[i])}`,
-                      color: !f.barDays && f.span && new Date(f.span.from).getHours() === i ? "var(--cell-5)" : "var(--cell-2)",
-                    }))}
-                  />
-                )}
-                <div className="chips">
-                  {actionsFor(f, date, days).map((a) => (
-                    <a key={a.label} className="btn small" href={a.to}>
-                      {a.label}
-                    </a>
-                  ))}
-                  <button className="btn small quiet" style={{ marginLeft: "auto" }} title="Don't show this again — it comes back if it gets worse" onClick={() => hide(f)}>
-                    Hide
-                  </button>
-                </div>
-              </article>
-            ))}
+              </details>
+            )}
             {data.hidden?.length > 0 && (
               <div className="card" style={{ gap: 8 }}>
                 <button className="btn small quiet" style={{ alignSelf: "flex-start" }} onClick={() => setShowHidden(!showHidden)} aria-expanded={showHidden}>

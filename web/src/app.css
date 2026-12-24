@@ -300,7 +300,6 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.005em; }
 .btn[disabled] { opacity: 0.55; cursor: default; }
 .btn.quiet { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.quiet:hover { border-color: var(--line-2); }
-.btn.look.on { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
 .btn.pin.on { border-color: var(--warn-line); color: var(--warn); background: var(--warn-soft); }
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); flex-wrap: wrap; }
 .seg button { height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-weight: 500; }
@@ -407,6 +406,26 @@ table.t td.num + td:not(.num), table.t th.num + th:not(.num) { padding-left: 20p
 .finding h3 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; }
 .finding p { margin: 0; color: var(--muted); line-height: 1.55; }
 .finding .meta { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--dim); }
+
+/* Overview's cards (UU-C-323) */
+.ogroup { display: flex; flex-direction: column; gap: 10px; }
+.ogroup > h2 { margin: 8px 0 0; font-size: 16px; font-weight: 600; }
+.ocard { gap: 4px; padding: 14px 20px; }
+.ocard-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.ocard-head h3, .card.change h3 { margin: 0; font-size: 16px; }
+.ocard-head h3 a { color: var(--text); }
+.ocard-head h3 a:hover { color: var(--accent); }
+.block { display: block; }
+.onotes { display: flex; flex-direction: column; }
+.onote { border-top: 1px solid var(--line-soft); }
+.onote:first-child { border-top: 0; }
+.onote > summary { display: flex; align-items: baseline; gap: 12px; padding: 9px 0; cursor: pointer; list-style: none; }
+.onote > summary::-webkit-details-marker { display: none; }
+.onote > summary::before { content: "›"; color: var(--dim); flex: none; width: 8px; transition: transform 0.12s; }
+.onote[open] > summary::before { transform: rotate(90deg); }
+.onote > summary:hover .onote-title { color: var(--accent); }
+.onote-title { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.onote-body { display: flex; flex-direction: column; gap: 10px; padding: 0 0 12px 20px; }
 
 /* ---- side panel ---- */
 .split { display: flex; flex-wrap: wrap; gap: 0; align-items: stretch; }

@@ -47,6 +47,9 @@ import { VIEW_WORKER } from "./role.js";
 import * as viewpool from "./viewpool.js";
 import * as apispec from "./apispec.js";
 import { mcpPost } from "./mcp.js";
+import { cards } from "./overview.js";
+import { createRemember } from "./remember.js";
+import { recentChanges } from "./changes.js";
 
 const app = express();
 
@@ -166,85 +169,12 @@ app.use(
 );
 app.use(express.json());
 
-// Answers remembered until the data changes (UU-C-166). The data only moves when NetLens reads
-// UniFi (a snapshot, Refresh) or something is changed through the API, but every visit used to
-// rebuild the page from scratch — and Node answers one request at a time, so a 5-second
-// 7-day report also held up every other page. GET answers of the read-only views are kept per
-// URL; any snapshot, background refresh or non-GET request starts a new version.
-const MEMO_PATHS = new Set(["/api/report", "/api/sites", "/api/findings", "/api/day", "/api/threats", "/api/wifi", "/api/network", "/api/network/history", "/api/network/timeline", "/api/wifi-joins", "/api/wifi/summary", "/api/internet", "/api/firewall"]);
-const memo = new Map();
-let memoVersion = 0;
-let prewarmTimer = null;
-function dataChanged() {
-  memoVersion += 1;
-  memo.clear();
-  // Several background refreshes finish within seconds of a snapshot: build once, after them.
-  clearTimeout(prewarmTimer);
-  prewarmTimer = setTimeout(prewarmOverview, 3000);
-  prewarmTimer.unref?.();
-}
-function prewarmOverview() {
-  try {
-    const date = zonedDateKey(Date.now());
-    const key = `/api/findings?date=${date}`;
-    if (memo.get(key)?.v === memoVersion) return;
-    // On a view worker when there is one, so this thread stays free (UU-C-210).
-    if (viewpool.available()) {
-      const v = memoVersion;
-      viewpool
-        .request(key, v)
-        .then((r) => r.status === 200 && remember(key, v, r.body.toString("utf8")))
-        .catch(() => {});
-      return;
-    }
-    memo.set(key, { v: memoVersion, body: JSON.stringify(findingsBody({ date })) });
-  } catch (err) {
-    logError("prewarm overview", err);
-  }
-}
-function remember(key, v, text) {
-  if (v !== memoVersion) return;
-  if (memo.size >= 200) memo.clear();
-  memo.set(key, { v, body: text });
-}
-app.use((req, res, next) => {
-  // A view worker remembers nothing itself: the main thread keeps the answers (UU-C-210).
-  if (VIEW_WORKER) return next();
-  if (req.method !== "GET") {
-    res.on("finish", dataChanged);
-    return next();
-  }
-  if (!MEMO_PATHS.has(req.path)) return next();
-  const key = req.originalUrl;
-  const hit = memo.get(key);
-  if (hit && hit.v === memoVersion) return res.set("X-NetLens-Cache", "hit").type("json").send(hit.body);
-  const v = memoVersion;
-  const here = () => {
-    const json = res.json.bind(res);
-    res.json = (body) => {
-      if (res.statusCode !== 200 || v !== memoVersion) return json(body);
-      const text = JSON.stringify(body);
-      remember(key, v, text);
-      return res.type("json").send(text);
-    };
-    next();
-  };
-  // Built on a view worker while this thread keeps answering everything else (UU-C-210). A
-  // client error (400) is the answer; anything worse is built here instead.
-  if (!viewpool.available()) return here();
-  viewpool
-    .request(key, v)
-    .then((r) => {
-      if (r.status >= 500) throw new Error(`view worker answered ${r.status}`);
-      if (r.status === 200) remember(key, v, r.body.toString("utf8"));
-      if (r.timing) res.set("Server-Timing", r.timing);
-      res.status(r.status).set("X-NetLens-View", "worker").type(r.type || "json").send(r.body);
-    })
-    .catch((err) => {
-      viewpool.noteFailure(key, err);
-      if (!res.headersSent) here();
-    });
+// Answers remembered until the data changes, and pages kept ready (server/remember.js).
+const { dataChanged, middleware: rememberAnswers } = createRemember({
+  todayKey: () => zonedDateKey(Date.now()),
+  buildOverview: (date) => findingsBody({ date }),
 });
+app.use(rememberAnswers);
 
 function sendError(res, source, err) {
   logError(source, err);
@@ -1071,7 +1001,7 @@ function buildIncidents(start, end) {
   // Attach firewall events; the ones with no connection records become their own incidents.
   for (const it of sys.items) {
     if (it.kind === "Threat blocked") {
-      const mac = String(it.detail?.source?.mac || "").toLowerCase() || null;
+      const mac = it.mac;
       // From outside to the device: the other end is the outside address, not the device.
       const other = it.detail?.inbound ? it.detail.destination.ip : it.target;
       // The blocked connection behind it is the same intrusion, not a block by a rule
@@ -1082,7 +1012,7 @@ function buildIncidents(start, end) {
       incidents.push({ kind: "intrusion", mac, deviceName: it.source, rule: it.signature || it.policy || null, first: it.ts, last: it.ts, n: it.detail?.traffic?.count || 1, sites: new Map([[(it.detail?.inbound ? other : it.domain || it.target) || "unknown", 1]]), addrs: new Map(other && IPV4_RE.test(other) ? [[other, 1]] : []), services: new Set(), event: it });
       continue;
     }
-    const mac = String(it.detail?.source?.mac || "").toLowerCase() || null;
+    const mac = it.mac;
     const inc = incidents.find((x) => x.kind === "rule" && !x.event && x.rule === it.policy && (mac ? x.mac === mac : nameOf(x.mac) === it.source) && it.ts >= x.first - 180e3 && it.ts <= x.last + 180e3);
     if (inc) inc.event = it;
     else incidents.push({ kind: "rule", mac, deviceName: it.source, rule: it.policy, first: it.ts, last: it.ts, n: it.detail?.traffic?.count || 1, sites: new Map([[it.detail?.destination?.domain || it.target || "unknown", 1]]), addrs: new Map(it.target && IPV4_RE.test(it.target) ? [[it.target, 1]] : []), services: new Set(), event: it });
@@ -1220,6 +1150,25 @@ app.post("/api/pins/:mac", (req, res) => {
   res.json({ ok: true, pinned: req.body?.pinned !== false, count: Math.min(30, pins.length) });
 });
 
+// "Did it help?" (UU-C-323): two weeks of samples, so worked out once an hour.
+let changesMemo = { at: 0, list: [] };
+function wifiChanges(now) {
+  if (now - changesMemo.at < 3600e3 && now >= changesMemo.at) return changesMemo.list;
+  let list = [];
+  try {
+    list = recentChanges(now, {
+      radioWidths: db.radioWidths,
+      usersOf: db.radioUsers,
+      stats: (a, b, macs) => new Map(insights.wifiList(a, b, macs.flatMap((m) => db.queryClientSamples(a, b, m))).clients.map((c) => [c.mac, c])),
+      nameOf: insights.names(),
+    });
+  } catch (err) {
+    logError("wifi changes", err);
+  }
+  changesMemo = { at: now, list };
+  return list;
+}
+
 // Overview's feed. Also built right after each data change for today (prewarmOverview), so the
 // first visit after a snapshot is instant too (UU-C-166).
 // Server-Timing of the last Overview built here (UU-C-215).
@@ -1286,8 +1235,11 @@ function findingsBody(query) {
         const hidden = hiddenFindings();
         const all = [...alerts, ...list].map((f) => ({ ...f, hideKey: hideKeyOf(f) }));
         const off = (f) => hidden.has(f.hideKey) && LEVELS[f.level] <= LEVELS[hidden.get(f.hideKey).level];
-        return { findings: all.filter((f) => !off(f)), hidden: all.filter(off) };
+        const shown = all.filter((f) => !off(f));
+        // The same notes as cards, one per device, in three groups (UU-C-323).
+        return { findings: shown, cards: cards(shown, { nameOf: insights.names(), when: views.whenWords(ctx.days, ctx.today) }), hidden: all.filter(off) };
       })(),
+      changes: ctx.today || ctx.days ? wifiChanges(ctx.now) : [],
       now: {
         // With the WAN link speed, like the Network map's Internet box (UU-C-172).
         internet: wan
