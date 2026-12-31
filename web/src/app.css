@@ -21,7 +21,7 @@
   --accent-hover: #c4e3ff;
   --accent-strong: #3a7bf0;
   --speed-1: #3a7bf0; --speed-2: #22c1d6; --speed-5: #9a86f7; --speed-10: #e263b6;
-  --plate: #aeb5be; --plate-line: #c6ccd4; --plate-text: #20262e; --plate-quiet: #6d7682;
+  --plate: #aeb5be; --plate-line: #c6ccd4; --plate-text: #20262e; --plate-quiet: #4d5663;
   --accent-strong-hover: #4f8bf4;
   --accent-soft: #132139;
   --ok: #4cc38a;
@@ -86,7 +86,7 @@
   --accent-hover: #164aa6;
   --accent-strong: #2563eb;
   --speed-1: #2563eb; --speed-2: #0891a5; --speed-5: #7357e0; --speed-10: #c02f8c;
-  --plate: #dfe3e8; --plate-line: #c3c9d1; --plate-text: #2b323b; --plate-quiet: #8b949f;
+  --plate: #dfe3e8; --plate-line: #c3c9d1; --plate-text: #2b323b; --plate-quiet: #5d6672;
   --accent-strong-hover: #1d4fd0;
   --accent-soft: #e8f0ff;
   --ok: #138049;
@@ -630,21 +630,26 @@ table.t td.num + td:not(.num), table.t th.num + th:not(.num) { padding-left: 20p
 .s100 { --link: var(--warn); } .s1 { --link: var(--speed-1); } .s2 { --link: var(--speed-2); } .s5 { --link: var(--speed-5); } .s10 { --link: var(--speed-10); }
 .front-plate { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; padding: 5px 9px 7px; border-radius: 7px; background: var(--plate); border: 1px solid var(--plate-line); }
 .front-line { display: flex; gap: 4px; width: 100%; }
-.jack { flex: 0 1 28px; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; }
-.jack.sfp { flex-basis: 38px; }
+.jack { flex: 0 1 46px; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.jack.sfp { flex-basis: 54px; }
 .jack:not(.sfp) + .jack.sfp { margin-left: 8px; }
-.jack b { font: 600 9.5px/12px var(--mono); color: var(--plate-text); white-space: nowrap; }
-.jack i { width: 100%; height: 19px; border-radius: 3px; background: #14181e; border: 1px solid rgba(0, 0, 0, 0.45); position: relative; }
+.jack b { font: 600 11px/14px var(--mono); color: var(--plate-text); white-space: nowrap; }
+.jack i { width: 100%; height: 28px; border-radius: 3px; background: #14181e; border: 1px solid rgba(0, 0, 0, 0.45); position: relative; }
 .jack:not(.sfp) i::after { content: ""; position: absolute; left: 30%; right: 30%; bottom: -1px; height: 4px; background: var(--plate); border-radius: 2px 2px 0 0; }
-.jack.sfp i { height: 15px; margin-top: 2px; border-radius: 2px; }
+.jack.sfp i { height: 24px; margin-top: 2px; border-radius: 2px; }
+.jack i { font: 600 13px/21px var(--sans); letter-spacing: -0.2px; text-align: center; color: #0d1117; overflow: hidden; }
+.jack.sfp i { line-height: 22px; }
+:root[data-theme="light"] .jack.up:not(.s100) i, :root[data-theme="light"] .jack.slow i { color: #fff; }
+@media (max-width: 767px) { .jack b { font-size: 10px; } .jack i { font-size: 9px; letter-spacing: -0.5px; } }
 .jack.up i { background: var(--link, var(--ok)); }
-.jack.up.s100:not(.slow) i { background: var(--plate-quiet); }
+.jack.up.s100:not(.slow) i { background: var(--plate-quiet); color: #fff; }
 .faded { opacity: 0.28; }
 .eq-card.faded { opacity: 0.35; } .eq-card.faded .faded { opacity: 1; }
 .wires .faded { opacity: 0.18; }
 /* One cable picked out by clicking its port, or the cable itself (UU-C-398). */
 button.jack { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
 button.jack:hover i { filter: brightness(1.15); }
+.jack.held i { box-shadow: 0 0 0 2px var(--warn); }
 .jack.lit { opacity: 1; }
 .jack.lit i { box-shadow: 0 0 0 2px var(--plate), 0 0 0 4px var(--plate-text); }
 .eq-port.lit { background: var(--raised); border-radius: 8px; box-shadow: 0 0 0 4px var(--raised); }
@@ -659,6 +664,8 @@ button.jack:hover i { filter: brightness(1.15); }
 .map-nets, .map-speeds { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .map-nets { gap: 6px; } .map-speeds { color: var(--muted); }
 .map-speeds span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line.quiet { --link: var(--plate-quiet); }
+.key-line:not(.air) { height: 12px; border-radius: 3px; background: var(--link, var(--accent-strong)); border: 0; }
 .key-line { width: 20px; border-top: 3px solid var(--link, var(--accent-strong)); }
 .key-line.air { border-top-style: dashed; }
 .eq-group { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 10px; }

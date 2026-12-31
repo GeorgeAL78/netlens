@@ -106,7 +106,14 @@ function deviceRow(d, ts) {
         // The gateway's internet port, and a device's link to the rest of the network (UU-C-239).
         wan: /^wan/i.test(p.network_name || "") || undefined,
         uplink: p.is_uplink === true || undefined,
+        // Loop protection (UU-C-402): the port's state, whether it counts as an edge port (an
+        // ordinary device, no loop check), and how often its state changed, a running total.
+        stp: d.stp_version && d.stp_version !== "disabled" && p.stp_state ? p.stp_state : undefined,
+        stpEdge: p.stp_edge_port === true || undefined,
+        stpChanges: num(p.stp_state_change_count?.change_count) ?? undefined,
       })),
+      // Only switches report it; the gateway and access points don't (UU-C-402).
+      stp: d.stp_version && d.stp_version !== "disabled" ? { version: d.stp_version, priority: num(d.stp_priority) } : undefined,
       uplink: d.uplink
         ? { speed: num(d.uplink.speed), device: d.uplink.uplink_device_name || null, port: num(d.uplink.uplink_remote_port), localPort: d.uplink.port_idx != null ? num(d.uplink.port_idx) : undefined, wireless: d.uplink.type === "wireless" }
         : null,

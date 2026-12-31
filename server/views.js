@@ -195,6 +195,7 @@ function portsWithTraffic(d, t) {
   const sinces = new Set(ports.map((p) => fromOf(p.idx)));
   const peaksAt = new Map([...sinces].map((f) => [f, insights.portPeaks(d.mac, f, t)]));
   const dropsAt = new Map([...sinces].map((f) => [f, insights.portDrops(d.mac, f, t)]));
+  const stp = d.data?.stp ? insights.stpChangesOf(d.mac, dayAgo, t) : null;
   return ports.map(({ rxBytes, txBytes, txDropped, rxDropped, txPackets, rxPackets, ...p }) => {
     const m = moved.get(p.idx);
     const f = fromOf(p.idx);
@@ -206,6 +207,7 @@ function portsWithTraffic(d, t) {
       ...(f > dayAgo ? { since: f } : {}),
       ...(k && k.bps > 0 ? { peak24h: { bps: k.bps, share: k.share, at: k.at } } : {}),
       ...(x ? { drops24h: { toDevice: x.toDevice, fromDevice: x.fromDevice, share: insights.dropShare(x) } } : {}),
+      ...(stp?.has(p.idx) ? { stp24h: stp.get(p.idx) } : {}),
     };
   });
 }
@@ -227,6 +229,7 @@ export function networkMap({ bundle, now, at = null }) {
   const devices = at != null ? db.deviceSamplesAt(at, within(30 * 60e3, at)) : db.latestDeviceSamples();
   const gateway = devices.find((d) => /udm|ugw|uxg/.test(d.type || "")) || null;
   const infra = devices.filter((d) => d !== gateway);
+  const stpRoot = insights.stpRootOf(devices);
   const node = (d) => ({
     mac: d.mac,
     name: d.name || d.model,
@@ -251,6 +254,7 @@ export function networkMap({ bundle, now, at = null }) {
     satisfaction: d.data?.satisfaction ?? null,
     poeMax: d.data?.poeMax ?? null,
     poeUsed: d.data?.poeUsed ?? null,
+    stp: d.data?.stp ? { ...d.data.stp, root: d.mac === stpRoot } : null,
     clients: [],
   });
   const nodes = new Map();

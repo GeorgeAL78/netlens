@@ -3,7 +3,7 @@ import { ago, bytes, clock, duration, go, href, shortDate, speed, useApi, wanNow
 import { Bars, Failed, Loading, healthClass, Bytes, Split, WanDays } from "../ui.jsx";
 import { LiveMini } from "../live.jsx";
 import { bridges, pathOf, place, routes, stripHeight, strips } from "../wires.js";
-import { SPEEDS, follow, lines, portKind, speedClass, traceOf } from "../frontpanel.js";
+import { SPEEDS, follow, lines, portKind, speedClass, speedShort, stpHeld, stpText, traceOf } from "../frontpanel.js";
 
 // Network — the map (UU-C-087): Internet → gateway → switches / access points → devices.
 // Chip size is traffic in the last 15 minutes; the dot is health. Click anything for its panel.
@@ -255,6 +255,21 @@ function Panel({ data, route, closeHref }) {
             </table>
           </>
         )}
+        {node.stp && (
+          <>
+            <h2>Loop protection <span className="dim small">· STP</span></h2>
+            <div className="kv">
+              <div><span>Version · priority</span><span className="mono">{node.stp.version.toUpperCase()} · {node.stp.priority ?? "?"}{node.stp.root ? <span className="dim" title={ROOT_TIP}> · root</span> : null}</span></div>
+              {node.ports.filter((p) => stpText(p) || p.stp24h).map((p) => (
+                <div key={p.idx}>
+                  <span>Port {p.idx}</span>
+                  <span style={{ textAlign: "right" }}><span className={stpHeld(p) ? "warn" : ""}>{stpText(p) || "down"}</span>{p.stp24h ? <span className="dim small"> · {p.stp24h.n} {p.stp24h.n === 1 ? "change" : "changes"}, last {shortDate(p.stp24h.at)}</span> : null}</span>
+                </div>
+              ))}
+            </div>
+            <p className="dim small" style={{ margin: 0 }}>Changes: last 24 hours. A device turning on or off is a change too. An edge port opens at once, without a loop check first.</p>
+          </>
+        )}
         <History key={node.mac} mac={node.mac} />
       </aside>
     );
@@ -276,6 +291,8 @@ function portMoved(node, idx) {
   const n = p && p.toDevice15m != null ? p.toDevice15m + p.fromDevice15m : 0;
   return n > 0 ? bytes(n) : null;
 }
+// Loop protection (UU-C-402). UniFi doesn't name the root, so it is worked out as STP does.
+const ROOT_TIP = "The switch the others measure their paths from, for loop protection (STP): the lowest priority among your UniFi switches, then the lowest MAC address.";
 const isGw = (n) => /udm|ugw|uxg/.test(n.type || "");
 const isApN = (n) => /uap/.test(n.type || "");
 const trouble = (c) => c.health === "warn";
@@ -342,6 +359,7 @@ function FrontPanel({ node, onPort, cables }) {
                 wan ? "internet" : isUp ? `uplink${node.uplink?.device ? ` to ${node.uplink.device}` : ""}` : null,
                 p.poe > 0 ? `powers its device: ${p.poe} W` : p.givesPoe ? "can power a device" : null,
                 what.length ? what.join(", ") : null,
+                stpHeld(p) ? stpText(p) : null,
               ].filter(Boolean).join(" · ");
               const faded = f && !f.ports.has(`${node.mac}|${p.idx}`) && !((wan || isUp) && f.equipment.has(node.mac));
               // A port with something on it is a button: it picks out its cable.
@@ -350,9 +368,9 @@ function FrontPanel({ node, onPort, cables }) {
               const lit = Boolean(trace?.ports.has(id));
               const Jack = used ? "button" : "span";
               return (
-                <Jack key={p.idx} data-port={p.idx} title={tip} {...(used ? { type: "button", "aria-pressed": lit, "aria-label": tip, onClick: () => pick(id) } : {})} className={`jack ${lit ? "lit" : ""} ${sfp ? "sfp" : ""} ${p.up ? `up ${speedClass(p.speed)}` : ""} ${slow ? "slow" : ""} ${faded ? "faded" : ""}`}>
+                <Jack key={p.idx} data-port={p.idx} title={tip} {...(used ? { type: "button", "aria-pressed": lit, "aria-label": tip, onClick: () => pick(id) } : {})} className={`jack ${lit ? "lit" : ""} ${sfp ? "sfp" : ""} ${p.up ? `up ${speedClass(p.speed)}` : ""} ${slow ? "slow" : ""} ${stpHeld(p) ? "held" : ""} ${faded ? "faded" : ""}`}>
                   <b>{wan ? "WAN" : p.idx}{isUp ? "↑" : p.poe > 0 ? "\u26A1\uFE0E" : ""}</b>
-                  <i aria-hidden="true" />
+                  <i aria-hidden="true">{p.up ? speedShort(p.speed) : ""}</i>
                 </Jack>
               );
             })}
@@ -395,7 +413,8 @@ function NodeCard({ node, parent, kids, sel, selC }) {
   }
   // CPU, temperature (where the device has a sensor) and uptime, on every card (UU-C-221).
   // Firmware too (UU-C-229): a gateway's firmware is its UniFi OS.
-  const health = [node.cpu != null ? `CPU ${Math.round(node.cpu)}%` : null, node.temp != null ? `${Math.round(node.temp)} °C` : null, node.uptime != null ? `up ${duration(node.uptime)}` : null, node.firmware ? `${isGw(node) ? "OS" : "fw"} ${node.firmware}` : null].filter(Boolean).join(" · ");
+  const health = [node.cpu != null ? `CPU ${Math.round(node.cpu)}%` : null, node.mem != null ? `memory ${Math.round(node.mem)}%` : null, node.temp != null ? `${Math.round(node.temp)} °C` : null, node.uptime != null ? `up ${duration(node.uptime)}` : null, node.firmware ? `${isGw(node) ? "OS" : "fw"} ${node.firmware}` : null].filter(Boolean).join(" · ");
+  const held = (node.ports || []).filter(stpHeld);
   const stat = isGw(node)
     ? null
     : ap
@@ -409,6 +428,8 @@ function NodeCard({ node, parent, kids, sel, selC }) {
         {stat && <span className="mono small dim">{stat}</span>}
         {health && <span className={`mono small dim ${node.temp >= 80 || node.cpu >= 90 ? "warn" : ""}`}>{health}</span>}
         {(node.upgradable || node.eol) && <span className={`small ${node.eol ? "warn" : "ok"}`}>{node.eol ? "End of life: no more firmware" : `Firmware update available${node.upgradeTo ? `: ${node.upgradeTo}` : ""}`}</span>}
+        {node.stp?.root && <span className="small dim" title={ROOT_TIP}>STP root</span>}
+        {held.length > 0 && <span className="small warn">{held.map((p) => `Port ${p.idx} ${stpText(p)}`).join(" · ")}</span>}
         {node.overheating && <span className="eq-issues hot small">overheating</span>}
         {!node.overheating && (weak > 0 || slow > 0) && <span className="eq-issues small">{[weak ? `${weak} weak signal` : null, slow ? `${slow} slow link` : null].filter(Boolean).join(" · ")}</span>}
       </a>
@@ -616,6 +637,8 @@ function MapKey({ used, networks, names, net, setNet }) {
         </div>
       )}
       <div className="map-speeds">
+        Port and cable speed:
+        {used.has("quiet") && <span title="The usual speed of the device on it"><i className="key-line quiet" />100 Mbps, normal for the device</span>}
         {SPEEDS.filter(([k]) => used.has(k)).map(([k, label]) => <span key={k}><i className={`key-line ${k}`} />{label}</span>)}
         {air && <span><i className="key-line air" />wireless</span>}
       </div>
@@ -685,7 +708,7 @@ function NetMap({ data, sel, selC }) {
     <FollowCtx.Provider value={f}>
     <TraceCtx.Provider value={{ trace, pick }}>
     <div className="netmap" onClick={letGo}>
-      <MapKey used={new Set([...links.flatMap((l) => l.cls.split(" ")), links.wan, ...all.flatMap((n) => (n.ports || []).filter((p) => p.up && p.speed > 100).map((p) => speedClass(p.speed)))])} networks={networks} names={names} net={followed} setNet={setNet} />
+      <MapKey used={new Set([...links.flatMap((l) => l.cls.split(" ")), links.wan, ...all.flatMap((n) => (n.ports || []).filter((p) => p.up && p.speed).map((p) => (p.speed <= 100 && p.usualSpeed ? "quiet" : speedClass(p.speed))))])} networks={networks} names={names} net={followed} setNet={setNet} />
       {/* The live tile beside the internet bar (UU-C-258), on the live map only. */}
       <div className="netbar-row">
         <NetBar data={data} sel={sel} />

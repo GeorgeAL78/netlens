@@ -245,6 +245,35 @@ export function portTrafficOf(mac, from, to) {
   return out;
 }
 
+// Loop-protection (STP) state changes per port in (from, to], and when the last was seen
+// (UU-C-402). Running totals, like the bytes: smaller than before = the switch restarted.
+export function stpChangesIn(rows, from) {
+  const out = new Map();
+  let prev = null;
+  for (const r of rows) {
+    if (prev && r.ts > from) {
+      const before = new Map((prev.data.ports || []).map((x) => [x.idx, x.stpChanges]));
+      for (const x of r.data.ports || []) {
+        const was = before.get(x.idx);
+        if (was == null || x.stpChanges == null) continue;
+        const n = x.stpChanges >= was ? x.stpChanges - was : x.stpChanges;
+        if (n > 0) out.set(x.idx, { n: (out.get(x.idx)?.n || 0) + n, at: r.ts });
+      }
+    }
+    prev = r;
+  }
+  return out;
+}
+export const stpChangesOf = (mac, from, to) => stpChangesIn(db.queryDeviceSamplesOf(mac, from - 30 * 60 * 1000, to + 1), from);
+
+// The switch the others measure their paths from: lowest priority, then lowest MAC, as STP
+// itself decides (UU-C-402). UniFi doesn't name it, so this knows only the UniFi switches.
+export function stpRootOf(devices) {
+  return devices
+    .filter((d) => d.state === 1 && d.data?.stp?.priority != null)
+    .sort((a, b) => a.data.stp.priority - b.data.stp.priority || (a.mac < b.mac ? -1 : 1))[0]?.mac ?? null;
+}
+
 // ---- Who is on each port, and where each device was (UU-C-248) ----------------------------
 // A port starts over when a different device takes it: its busiest 5 minutes, drops and notes
 // count from then. A device's own record follows its MAC wherever it is plugged in. A change
