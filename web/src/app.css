@@ -950,7 +950,13 @@ a.dvp-note:hover { color: var(--accent); }
 .st-figs { display: flex; flex-wrap: wrap; gap: 8px 28px; justify-content: center; }
 .st-figs strong { display: block; font: 600 18px var(--mono); }
 .st-room { grid-template-columns: minmax(0, 1.2fr) minmax(60px, 1fr) 96px auto; }
-.st-all { display: flex; justify-content: flex-end; }
+.st-all { margin-left: auto; }
+.st-open { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.st-open:hover .stack > :first-child { color: var(--accent); }
+.st-group + .st-group { border-top: 1px solid var(--line-soft); }
+.st-group > .row { border-top: 0; }
+.st-tests { margin: 0 0 10px 11px; padding-left: 13px; border-left: 2px solid var(--line-2); }
+.st-tests .row:first-child { border-top: 0; }
 .st-test { grid-template-columns: minmax(0, 1fr) auto auto auto; }
 .st-fix { grid-column: 1 / -1; min-width: 0; }
 @media (max-width: 640px) {

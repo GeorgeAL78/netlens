@@ -1,7 +1,7 @@
 {
   "name": "netlens",
   "private": true,
-  "version": "2.59.0",
+  "version": "2.59.1",
   "description": "NetLens — a dashboard for UniFi networks: traffic, Wi-Fi quality, equipment health and security for a UniFi network, as a self-hosted web app",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -11,7 +11,7 @@
     "dev:web": "vite",
     "build": "vite build",
     "start": "node server/index.js",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --import ./tests/setup.mjs --test tests/*.test.mjs",
     "check": "node scripts/check-report-isolation.mjs && node scripts/check-api-spec.mjs",
     "audit": "node scripts/audit-report.mjs"
   },

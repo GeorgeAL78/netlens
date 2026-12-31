@@ -16,6 +16,7 @@ export default function Speed() {
   const [room, setRoom] = useState(() => localStorage.getItem(LAST_ROOM) || "");
   const [mac, setMac] = useState(() => localStorage.getItem(THIS_DEVICE) || ""); // asked only when the address doesn't tell
   const [fixing, setFixing] = useState(null); // the saved test whose device is being changed
+  const [open, setOpen] = useState(() => new Set()); // rooms showing their tests
   const [run, setRun] = useState(null); // { phase, mbps, share }
   const [done, setDone] = useState(null);
   const [err, setErr] = useState("");
@@ -61,13 +62,35 @@ export default function Speed() {
     await api("/api/roomtest", { method: "DELETE", body: JSON.stringify({ ids: tests.map((t) => t.id) }) }).catch((e) => setErr(e.message));
     reload();
   };
-  const inRoom = (r) => data.tests.filter((t) => t.room?.toLowerCase() === r.room.toLowerCase());
   const correct = async (id, to) => {
     setErr("");
     await api(`/api/roomtest/${id}`, { method: "PUT", body: JSON.stringify({ mac: to }) }).then(() => setFixing(null)).catch((e) => setErr(e.message));
     reload();
   };
   const best = Math.max(1, ...(data?.rooms || []).map((r) => r.down || 0));
+  // Each room with its tests, newest first; tests without a room come last, with no middle of their own.
+  const groups = !data ? [] : [...data.rooms, { room: null }]
+    .map((r) => ({ ...r, tests: data.tests.filter((t) => (t.room || "").toLowerCase() === (r.room || "").toLowerCase()) }))
+    .filter((r) => r.tests.length);
+  const toggle = (key) => setOpen((was) => {
+    const next = new Set(was);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
+  const testRow = (t) => (
+    <div key={t.id} className="row st-test" style={{ cursor: "default" }}>
+      <span className="stack"><span>{shortDate(t.at)} <span className="dim small">· {t.name || "unknown device"}</span></span><span className="dim small">{[where(t), t.ping != null ? `${Math.round(t.ping)} ms` : null].filter(Boolean).join(" · ")}</span></span>
+      <span className="mono small" style={{ textAlign: "right" }}>↓ {speed(t.down)}<span className="dim block">↑ {speed(t.up)}</span></span>
+      <button className="btn small" onClick={() => setFixing(fixing === t.id ? null : t.id)} aria-expanded={fixing === t.id} aria-label={`Change the device of the test of ${shortDate(t.at)}`}>Change device</button>
+      <button className="btn small" onClick={() => remove(t.id)} aria-label={`Delete the test of ${shortDate(t.at)}`}>Delete</button>
+      {fixing === t.id && (
+        <select className="field st-fix" value="" onChange={(e) => correct(t.id, e.target.value)} aria-label="The device that ran this test">
+          <option value="">Which device ran this test?</option>
+          {all.map((d) => <option key={d.mac} value={d.mac}>{label(d)}</option>)}
+        </select>
+      )}
+    </div>
+  );
   return (
     <div className="page">
       <div className="page-head">
@@ -121,42 +144,32 @@ export default function Speed() {
           {err && <span className="bad small">{err}</span>}
         </section>
       )}
-      {data?.rooms.length > 0 && (
+      {groups.length > 0 && (
         <section className="card" aria-label="Rooms">
-          <div className="card-head"><h2>Rooms</h2><span className="hint">slowest first; the middle of each room's tests</span></div>
+          <div className="card-head">
+            <h2>Rooms</h2><span className="hint">slowest first; the middle of each room's tests. Open a room to see them.</span>
+            <button className="btn small st-all" onClick={() => removeMany(data.tests, data.tests.length > 1 ? `all ${data.tests.length} speed tests` : "the speed test")}>Delete all</button>
+          </div>
           <div className="rows">
-            {data.rooms.map((r) => (
-              <div key={r.room} className="row st-room" style={{ cursor: "default" }}>
-                <span className="stack"><span>{r.room}</span><span className="dim small">{where(r)}{r.n > 1 ? ` · ${r.n} tests` : ""}</span></span>
-                <Meter share={(r.down || 0) / best} />
-                <span className="mono small" style={{ textAlign: "right" }}>↓ {speed(r.down)}<span className="dim block">↑ {speed(r.up)}</span></span>
-                <button className="btn small" onClick={() => removeMany(inRoom(r), r.n > 1 ? `the ${r.n} tests of ${r.room}` : `the test of ${r.room}`)} aria-label={`Delete the tests of ${r.room}`}>Delete</button>
-              </div>
-            ))}
+            {groups.map((r) => {
+              const key = (r.room || "").toLowerCase(), opened = open.has(key), title = r.room || "No room";
+              return (
+                <div key={key} className="st-group">
+                  <div className="row st-room" style={{ cursor: "default" }}>
+                    <button className="st-open" aria-expanded={opened} onClick={() => toggle(key)}>
+                      <span className="dim" aria-hidden="true">{opened ? "▾" : "▸"}</span>
+                      <span className="stack"><span>{title}</span><span className="dim small">{[where(r), `${r.tests.length} test${r.tests.length > 1 ? "s" : ""}`].filter(Boolean).join(" · ")}</span></span>
+                    </button>
+                    {r.down != null || r.up != null ? <Meter share={(r.down || 0) / best} /> : <span />}
+                    {r.down != null || r.up != null ? <span className="mono small" style={{ textAlign: "right" }}>↓ {speed(r.down)}<span className="dim block">↑ {speed(r.up)}</span></span> : <span />}
+                    <button className="btn small" onClick={() => removeMany(r.tests, `${r.tests.length > 1 ? `the ${r.tests.length} tests` : "the test"} ${r.room ? `of ${r.room}` : "without a room"}`)} aria-label={`Delete the tests of ${title}`}>Delete</button>
+                  </div>
+                  {opened && <div className="st-tests">{r.tests.map(testRow)}</div>}
+                </div>
+              );
+            })}
           </div>
         </section>
-      )}
-      {data?.tests.length > 0 && (
-        <details className="card">
-          <summary>All tests ({data.tests.length})</summary>
-          <div className="st-all"><button className="btn small" onClick={() => removeMany(data.tests, data.tests.length > 1 ? `all ${data.tests.length} speed tests` : "the speed test")}>Delete all</button></div>
-          <div className="rows">
-            {data.tests.slice(0, 100).map((t) => (
-              <div key={t.id} className="row st-test" style={{ cursor: "default" }}>
-                <span className="stack"><span>{t.room || "No room"} <span className="dim small">· {t.name || "unknown device"}</span></span><span className="dim small">{shortDate(t.at)}{where(t) ? ` · ${where(t)}` : ""}{t.ping != null ? ` · ${Math.round(t.ping)} ms` : ""}</span></span>
-                <span className="mono small" style={{ textAlign: "right" }}>↓ {speed(t.down)}<span className="dim block">↑ {speed(t.up)}</span></span>
-                <button className="btn small" onClick={() => setFixing(fixing === t.id ? null : t.id)} aria-expanded={fixing === t.id} aria-label={`Change the device of the test of ${shortDate(t.at)}`}>Change device</button>
-                <button className="btn small" onClick={() => remove(t.id)} aria-label={`Delete the test of ${shortDate(t.at)}`}>Delete</button>
-                {fixing === t.id && (
-                  <select className="field st-fix" value="" onChange={(e) => correct(t.id, e.target.value)} aria-label="The device that ran this test">
-                    <option value="">Which device ran this test?</option>
-                    {all.map((d) => <option key={d.mac} value={d.mac}>{label(d)}</option>)}
-                  </select>
-                )}
-              </div>
-            ))}
-          </div>
-        </details>
       )}
     </div>
   );

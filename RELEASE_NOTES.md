@@ -1,6 +1,5 @@
-### Added
-- **Follow a Wi-Fi name on the Network map:** next to the networks, choose a Wi-Fi name and only its devices, their access points and the cables on the way stay lit. Useful when several Wi-Fi names share one network. A device's Wi-Fi name also shows when you point at it.
-- **Follow several at once:** choose any mix of networks and Wi-Fi names, and everything on any of them stays lit. **All** clears the choice.
+### Changed
+- **Speed test:** each room now opens to show its own tests, where you can change a test's device or delete it. The separate list of all tests is gone, and Delete all is next to Rooms.
 
 ### Fixed
-- The chosen buttons above the map were not marked, so you could not see which network was followed or that the map was live. Chosen buttons now look chosen on every page.
+- Behind nginx (also Nginx Proxy Manager and SWAG) the download test could come out far too low, because nginx stores fast downloads on disk first by default. NetLens now asks it not to for this test. For uploads, set `proxy_request_buffering off;` in nginx.

@@ -82,7 +82,9 @@ function take(res) {
 }
 export function down(req, res) {
   if (!take(res)) return;
-  res.set({ "Content-Type": "application/octet-stream", "Cache-Control": "no-store", "Content-Encoding": "identity" });
+  // The last one asks nginx to pass the data straight on: by default it writes what the browser can't
+  // take yet to disk, and the test would measure that disk (UU-C-400).
+  res.set({ "Content-Type": "application/octet-stream", "Cache-Control": "no-store", "Content-Encoding": "identity", "X-Accel-Buffering": "no" });
   const until = Date.now() + LIMIT_MS;
   const more = () => {
     while (!res.destroyed && Date.now() < until) if (!res.write(noise)) return void res.once("drain", more);
