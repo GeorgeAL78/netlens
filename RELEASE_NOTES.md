@@ -1,6 +1,6 @@
 ### Added
-- **Pick out a cable on the Network map:** click a port, or the cable itself, and the cable lights up with the port at each end while the others dim. Click again, click elsewhere or press Esc to let go. A port with a device on it marks that device in the list.
-- **Delete speed tests by room or all at once:** each room on the Speed test page has a Delete button, and All tests has Delete all.
+- **Follow a Wi-Fi name on the Network map:** next to the networks, choose a Wi-Fi name and only its devices, their access points and the cables on the way stay lit. Useful when several Wi-Fi names share one network. A device's Wi-Fi name also shows when you point at it.
+- **Follow several at once:** choose any mix of networks and Wi-Fi names, and everything on any of them stays lit. **All** clears the choice.
 
-### Changed
-- A cable to a switch now goes into the port it is plugged into there, instead of stopping at the edge of its card.
+### Fixed
+- The chosen buttons above the map were not marked, so you could not see which network was followed or that the map was live. Chosen buttons now look chosen on every page.

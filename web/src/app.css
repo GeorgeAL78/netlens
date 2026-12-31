@@ -306,6 +306,7 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.005em; }
 .btn[disabled] { opacity: 0.55; cursor: default; }
 .btn.quiet { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.quiet:hover { border-color: var(--line-2); }
+.btn.on { border-color: var(--accent-strong); color: var(--text); background: var(--accent-soft); } /* a chosen button, everywhere (UU-C-399) */
 .btn.pin.on { border-color: var(--warn-line); color: var(--warn); background: var(--warn-soft); }
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); flex-wrap: wrap; }
 .seg button { height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-weight: 500; }
@@ -654,6 +655,7 @@ button.jack:hover i { filter: brightness(1.15); }
 .wires .lit .halo { stroke-width: 12; opacity: 0.28; stroke-dasharray: none; }
 .wires .hit { stroke: transparent; stroke-width: 9; pointer-events: stroke; cursor: pointer; }
 .map-key { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; justify-content: space-between; }
+.map-pick { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 6px; }
 .map-nets, .map-speeds { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .map-nets { gap: 6px; } .map-speeds { color: var(--muted); }
 .map-speeds span { display: inline-flex; align-items: center; gap: 6px; }

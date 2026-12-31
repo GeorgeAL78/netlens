@@ -287,7 +287,7 @@ function ClientRow({ c, sel, selC, guest = false }) {
   const f = useContext(FollowCtx);
   const gs = c.guests || [];
   const wifi = !c.wired;
-  const tip = `${c.name}${c.network ? ` · ${c.network}` : ""} · ${bytes(c.bytes15m)} in 15 min${splitTip(c.down15m, c.up15m)}${c.note ? ` · probably here: ${c.note}` : ""}${c.placed ? ` · last seen here ${ago(c.placed.ts)} — UniFi now only knows it is ${c.placed.nowAt}` : ""}`;
+  const tip = `${c.name}${c.network ? ` · ${c.network}` : ""}${!c.wired && c.essid ? ` · Wi-Fi ${c.essid}` : ""} · ${bytes(c.bytes15m)} in 15 min${splitTip(c.down15m, c.up15m)}${c.note ? ` · probably here: ${c.note}` : ""}${c.placed ? ` · last seen here ${ago(c.placed.ts)} — UniFi now only knows it is ${c.placed.nowAt}` : ""}`;
   return (
     <>
       <div className={`crow ${sel ? "sel" : ""} ${guest ? "guest" : ""} ${f && !f.devices.has(c.mac) ? "faded" : ""}`}>
@@ -600,15 +600,19 @@ function Wires({ links, gateway, sel }) {
 }
 
 // What the cable colours mean (only the ones in use), and one network to follow (UU-C-396).
-function MapKey({ used, networks, net, setNet }) {
+function MapKey({ used, networks, names, net, setNet }) {
   const air = used.has("air");
+  const choice = (by, { name, n }) => {
+    const on = net.some((x) => x.by === by && x.name === name);
+    return <button key={by + name} className={`btn small ${on ? "on" : ""}`} aria-pressed={on} onClick={() => setNet(on ? net.filter((x) => x.by !== by || x.name !== name) : [...net, { by, name }])}>{name} <span className="dim">{n}</span></button>;
+  };
   return (
     <div className="map-key small">
-      {networks.length > 1 && (
-        <div className="map-nets" role="group" aria-label="Follow a network">
-          <span className="dim">Follow a network:</span>
-          <button className={`btn small ${net ? "" : "on"}`} aria-pressed={!net} onClick={() => setNet(null)}>All</button>
-          {networks.map((n) => <button key={n.name} className={`btn small ${net === n.name ? "on" : ""}`} aria-pressed={net === n.name} onClick={() => setNet(net === n.name ? null : n.name)}>{n.name} <span className="dim">{n.n}</span></button>)}
+      {(networks.length > 1 || names.length > 1) && (
+        <div className="map-nets" role="group" aria-label="Follow a network or Wi-Fi name">
+          <button className={`btn small ${net.length ? "" : "on"}`} aria-pressed={!net.length} onClick={() => setNet([])}>All</button>
+          {networks.length > 1 && <span className="map-pick"><span className="dim">Follow a network:</span>{networks.map((n) => choice("network", n))}</span>}
+          {names.length > 1 && <span className="map-pick"><span className="dim">Follow a Wi-Fi:</span>{names.map((n) => choice("essid", n))}</span>}
         </div>
       )}
       <div className="map-speeds">
@@ -621,7 +625,7 @@ function MapKey({ used, networks, net, setNet }) {
 
 function NetMap({ data, sel, selC }) {
   const at = useContext(AtCtx);
-  const [net, setNet] = useState(null);
+  const [net, setNet] = useState([]); // followed together: [{ by: "network" | "essid", name }]
   const [picked, setPicked] = useState(null); // a port or cable to pick out
   useEffect(() => {
     if (!picked) return undefined;
@@ -654,12 +658,16 @@ function NetMap({ data, sel, selC }) {
     cls: n.online === false ? "off" : `${n.uplink?.wireless ? "air" : ""} ${speedClass(n.uplink?.speed)}`,
   }));
   // Devices per network now, virtual machines and containers included.
-  const count = (l, name) => l.reduce((s, c) => s + (c.network === name ? 1 : 0) + count(c.guests || [], name), 0);
+  const is = (c, by, name) => c[by] === name && (by === "network" || !c.wired);
+  const count = (l, by, name) => l.reduce((s, c) => s + (is(c, by, name) ? 1 : 0) + count(c.guests || [], by, name), 0);
   const everyone = [...all.flatMap((n) => n.clients), ...data.loose];
-  const networks = (data.networks || []).map((n) => ({ ...n, n: count(everyone, n.name) })).filter((n) => n.n > 0);
-  const followed = networks.some((n) => n.name === net) ? net : null;
-  const f = followed ? follow({ ...gateway }, (n) => (n.mac === gateway.mac ? kidsOf(gateway) : kidsOf(n)), followed) : null;
-  for (const c of data.loose) if (f && c.network === followed) f.devices.add(c.mac);
+  const networks = (data.networks || []).map((n) => ({ ...n, n: count(everyone, "network", n.name) })).filter((n) => n.n > 0);
+  // Wi-Fi names can share a network, so they are followed on their own (UU-C-399).
+  const names = [...new Set(everyone.filter((c) => !c.wired && c.essid).map((c) => c.essid))].sort((a, b) => a.localeCompare(b)).map((name) => ({ name, n: count(everyone, "essid", name) }));
+  const followed = net.filter((x) => (x.by === "network" ? networks : names).some((n) => n.name === x.name));
+  const isOn = (c) => followed.some((x) => is(c, x.by, x.name));
+  const f = followed.length ? follow({ ...gateway }, (n) => (n.mac === gateway.mac ? kidsOf(gateway) : kidsOf(n)), isOn) : null;
+  for (const c of data.loose) if (f && isOn(c)) f.devices.add(c.mac);
   if (f) for (const l of links) if (!f.equipment.has(l.id)) l.cls += " faded";
   if (gateway.uplink?.speed) links.wan = speedClass(gateway.uplink.speed);
   const cables = [{ id: gateway.mac, parent: null, port: null, own: uplinks(gateway) }, ...links];
@@ -677,7 +685,7 @@ function NetMap({ data, sel, selC }) {
     <FollowCtx.Provider value={f}>
     <TraceCtx.Provider value={{ trace, pick }}>
     <div className="netmap" onClick={letGo}>
-      <MapKey used={new Set([...links.flatMap((l) => l.cls.split(" ")), links.wan, ...all.flatMap((n) => (n.ports || []).filter((p) => p.up && p.speed > 100).map((p) => speedClass(p.speed)))])} networks={networks} net={followed} setNet={setNet} />
+      <MapKey used={new Set([...links.flatMap((l) => l.cls.split(" ")), links.wan, ...all.flatMap((n) => (n.ports || []).filter((p) => p.up && p.speed > 100).map((p) => speedClass(p.speed)))])} networks={networks} names={names} net={followed} setNet={setNet} />
       {/* The live tile beside the internet bar (UU-C-258), on the live map only. */}
       <div className="netbar-row">
         <NetBar data={data} sel={sel} />
@@ -687,7 +695,7 @@ function NetMap({ data, sel, selC }) {
         <Wires links={links} gateway={gateway.mac} sel={sel} />
         {order.map((n) => <NodeCard key={n.mac} node={n} parent={parentOf(n)} kids={kidsOf(n)} sel={sel} selC={selC} />)}
         {data.loose.length > 0 && (
-          <section className="eq-card">
+          <section className={`eq-card ${f && !data.loose.some((c) => f.devices.has(c.mac)) ? "faded" : ""}`}>
             <div className="eq-head static">
               <span className="eq-kind small">Elsewhere</span>
               <strong className="eq-name">Behind other devices</strong>

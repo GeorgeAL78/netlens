@@ -42,7 +42,7 @@ which UniFi itself deletes after a day or a week.
 | ![Usage — apps, categories and top apps](assets/screenshots/usage.png) | ![Device — traffic, places and events](assets/screenshots/device.png) |
 | **Activity › Apps** — top apps, search by app, category or device | **Device** — in tabs: what stands out, its day by hour, top apps and the latest events |
 | ![Network — live map with front panels and cables](assets/screenshots/network.png) | ![Protection — blocks and intrusions with filters](assets/screenshots/security.png) |
-| **Network › Map** — the front of each gateway and switch with every port, cables coloured by speed, and one network to follow; click a switch for each port's traffic and dropped packets | **Protection** — every block as one incident, with filters; ads and trackers on their own tab |
+| **Network › Map** — the front of each gateway and switch with every port, cables coloured by speed, and one network or Wi-Fi name to follow; click a switch for each port's traffic and dropped packets | **Protection** — every block as one incident, with filters; ads and trackers on their own tab |
 | ![Wi-Fi — radios and channel suggestions](assets/screenshots/wifi.png) | ![Nearby networks — the ones sharing your channels](assets/screenshots/wifi-nearby.png) |
 | **Network › Wi-Fi** — each radio's channel, load and interference; channel suggestions from UniFi's RF scans | **Network › Wi-Fi › Nearby** — of the hundreds of networks around, the loud ones on your channels |
 | ![Internet — availability, outages, latency and busiest moments](assets/screenshots/internet.png) | ![Devices — new devices, maker and where they connect](assets/screenshots/devices.png) |
@@ -74,7 +74,7 @@ which UniFi itself deletes after a day or a week.
 - **Network** — the internet line, then a card per gateway, switch and access point, from the
   gateway outward: the front of each switch and gateway with every port, lit by link speed, the devices on each port, Wi-Fi devices by band
   with their signal, problems counted on each card, and a cable from port to port, coloured by speed: click a port to pick its cable out.
-  Follow one network (VLAN) and only its devices, ports and cables stay lit. Virtual machines and containers fold under
+  Follow one or more networks (VLANs) or Wi-Fi names and only its devices, ports and cables stay lit. Virtual machines and containers fold under
   the server that runs them; a device the switch lost track of stays at its last known port (↺).
   Pick any time in the last 90 days to see the network as it was then; **History** shows
   internet speed, latency, devices online and every restart or change. Click the internet line

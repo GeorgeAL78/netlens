@@ -39,14 +39,15 @@ export function lines(ports = []) {
 export const SPEEDS = [["s100", "100 Mbps or less"], ["s1", "1 Gbps"], ["s2", "2.5 Gbps"], ["s5", "5 Gbps"], ["s10", "10 Gbps or more"]];
 export const speedClass = (mbps) => (!mbps ? "" : mbps <= 100 ? "s100" : mbps <= 1000 ? "s1" : mbps <= 2500 ? "s2" : mbps <= 5000 ? "s5" : "s10");
 
-// One network on the map: which equipment, ports and devices have something to do with it.
+// One network or Wi-Fi name on the map: which equipment, ports and devices have something to do with it.
 // `kids(node)`: the equipment plugged into it. Devices: a set of addresses; equipment too; ports as
 // "address|port".
-export function follow(root, kids, network) {
+// `on(device)`: whether it is one of those followed.
+export function follow(root, kids, on) {
   const devices = new Set(), equipment = new Set(), ports = new Set(), seen = new Set();
   const has = (c) => {
     const guests = (c.guests || []).filter(has).length > 0;
-    if (c.network !== network && !guests) return false;
+    if (!on(c) && !guests) return false;
     devices.add(c.mac);
     return true;
   };
