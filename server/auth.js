@@ -139,7 +139,7 @@ export const LOGIN_PAGE = `<!doctype html>
   form{width:min(340px,90vw);padding:28px;border-radius:16px;background:#131823;border:1px solid #242d3e}
   h1{margin:0 0 4px;font-size:20px} p{margin:0 0 18px;color:#8a96ab;font-size:13px}
   label{display:block;font-size:12px;color:#8a96ab;margin-bottom:6px;text-transform:uppercase;letter-spacing:.05em}
-  input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #2b3548;background:#0f141e;color:#e2e8f0;font-size:15px}
+  input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #2b3548;background:#0f141e;color:#e2e8f0;font-size:16px}
   button{margin-top:16px;width:100%;padding:10px;border:0;border-radius:10px;background:#38bdf8;color:#04121c;font-weight:600;font-size:15px;cursor:pointer}
   .err{color:#fca5a5;font-size:13px;margin-top:10px;min-height:18px}
 </style></head><body>

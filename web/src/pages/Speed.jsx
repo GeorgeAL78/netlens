@@ -7,6 +7,7 @@ import { runTest } from "../speedrun.js";
 const PHASE = { ping: "Checking the delay…", down: "Download", up: "Upload" };
 const signalWord = (s) => (s == null ? null : `${Math.round(s)} dBm, ${s >= -60 ? "strong" : s >= -70 ? "good" : s >= -78 ? "weak" : "very weak"}`);
 const where = (t) => (t.wired ? ["cable", t.ap] : [t.ap, t.band, signalWord(t.signal)]).filter(Boolean).join(" · ");
+const NEW_ROOM = "\n"; // no room can be called this
 const LAST_ROOM = "netlens.room", THIS_DEVICE = "netlens.thisdevice";
 const label = (d) => d.label || d.name || d.mac;
 
@@ -14,6 +15,7 @@ export default function Speed() {
   const { data, error, loading, reload } = useApi("/api/roomtest", 0);
   const { data: devices } = useApi("/api/devices", 0);
   const [room, setRoom] = useState(() => localStorage.getItem(LAST_ROOM) || "");
+  const [naming, setNaming] = useState(false); // typing a new room instead of choosing one
   const [mac, setMac] = useState(() => localStorage.getItem(THIS_DEVICE) || ""); // asked only when the address doesn't tell
   const [fixing, setFixing] = useState(null); // the saved test whose device is being changed
   const [open, setOpen] = useState(() => new Set()); // rooms showing their tests
@@ -45,6 +47,7 @@ export default function Speed() {
       localStorage.setItem(LAST_ROOM, room.trim());
       await api("/api/roomtest", { method: "POST", body: JSON.stringify({ ...r, room, mac: chosen?.mac }) });
       setDone(r);
+      setNaming(false);
       reload();
     } catch (e) {
       if (!abort.signal.aborted) setErr(e.message || "The test failed");
@@ -68,6 +71,9 @@ export default function Speed() {
     reload();
   };
   const best = Math.max(1, ...(data?.rooms || []).map((r) => r.down || 0));
+  // A list of the rooms so far: phones show no suggestions under a text field (UU-C-401).
+  const known = data?.rooms.find((r) => r.room.toLowerCase() === room.trim().toLowerCase());
+  const typing = naming || !data?.rooms.length || (room.trim() !== "" && !known);
   // Each room with its tests, newest first; tests without a room come last, with no middle of their own.
   const groups = !data ? [] : [...data.rooms, { room: null }]
     .map((r) => ({ ...r, tests: data.tests.filter((t) => (t.room || "").toLowerCase() === (r.room || "").toLowerCase()) }))
@@ -134,8 +140,18 @@ export default function Speed() {
                 </div>
               )}
               <form className="st-form" onSubmit={(e) => { e.preventDefault(); start(); }}>
-                <input className="field" value={room} onChange={(e) => setRoom(e.target.value)} maxLength={40} placeholder="Room, for example Kids' room" aria-label="Room" list="st-rooms" />
-                <datalist id="st-rooms">{data.rooms.map((r) => <option key={r.room} value={r.room} />)}</datalist>
+                {typing ? (
+                  <>
+                    <input className="field" value={room} onChange={(e) => { setRoom(e.target.value); setNaming(true); }} maxLength={40} placeholder="Room, for example Kids' room" aria-label="Room" />
+                    {data.rooms.length > 0 && <button type="button" className="btn" onClick={() => { setNaming(false); setRoom(""); }}>My rooms</button>}
+                  </>
+                ) : (
+                  <select className="field" value={known?.room || ""} onChange={(e) => { setNaming(e.target.value === NEW_ROOM); setRoom(e.target.value === NEW_ROOM ? "" : e.target.value); }} aria-label="Room">
+                    <option value="">Which room?</option>
+                    {[...data.rooms].sort((a, b) => a.room.localeCompare(b.room)).map((r) => <option key={r.room} value={r.room}>{r.room}</option>)}
+                    <option value={NEW_ROOM}>New room…</option>
+                  </select>
+                )}
                 <button className="btn primary" type="submit">{done ? "Test again" : "Start"}</button>
               </form>
               <span className="dim small">Takes about 15 seconds and can use a few GB of Wi-Fi traffic, none of it over the internet.</span>
