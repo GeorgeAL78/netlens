@@ -1,0 +1,34 @@
+# Keeps the newest version and the five before it (UU-C-375): after each release, the rest is
+# deleted from GitHub, ghcr.io and Docker Hub. By hand it only lists, unless "delete" is ticked.
+name: Delete old versions
+
+on:
+  workflow_run:
+    workflows: ["Build and publish"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      delete:
+        description: Really delete (otherwise only list)
+        type: boolean
+        default: false
+
+concurrency: prune
+
+jobs:
+  prune:
+    if: github.repository == 'GeorgeAL78/netlens' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node scripts/prune-versions.mjs ${{ (github.event_name == 'workflow_run' || inputs.delete) && '--delete' || '' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}

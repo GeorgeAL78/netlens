@@ -1,0 +1,15 @@
+node_modules/
+dist/
+/data/
+database/
+.env
+*.log
+logs/
+.DS_Store
+release/
+build-resources/
+
+export/
+
+# The owner's floor plans: private, never published.
+schematics/
