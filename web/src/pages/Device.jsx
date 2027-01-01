@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api, bytes, clock, duration, go, href, rate, shortDate, speed, todayKey, useApi, sessionDetail, splitTip, setPinned, usePins, kindLabel, kindSource, guessText } from "../lib.js";
-import { MARKS, Marks, marksTip, DayStep, Failed, KindPicker, Loading, Meter, Bytes, Split } from "../ui.jsx";
+import { Bars, MARKS, Marks, marksTip, DayStep, Failed, KindPicker, Loading, Meter, Bytes, Split } from "../ui.jsx";
 import { Icon } from "../icons.jsx";
 import Usual from "../shared/Usual.jsx";
 
@@ -250,6 +250,66 @@ function CableLinks({ mac }) {
         </div>
       )}
       {all.length > 20 && <span className="dim small">and {all.length - 20} older</span>}
+    </div>
+  );
+}
+
+// How full a wired device's cable was (UU-C-403): one day in quarter hours, or a bar per day.
+const QUARTER = 15 * 60e3;
+const pct = (share) => (share > 0 && share < 0.01 ? "under 1%" : `${Math.round(share * 100)}%`);
+const mbpsText = (bps) => (bps >= 1e7 ? `${Math.round(bps / 1e6)} Mbps` : bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} Mbps` : `${Math.round(bps / 1e3)} kbps`);
+const spanText = (ms) => (ms >= 3600e3 ? duration(ms / 1000) : `${Math.max(1, Math.round(ms / 60e3))} min`);
+const dayText = (key) => new Date(`${key}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+function CableLoad({ mac, date, onDate }) {
+  const [days, setDays] = useState(1);
+  const { data: c } = useApi(`/api/devices/${encodeURIComponent(mac)}/load?${days === 1 ? `date=${date}` : `days=${days}`}`);
+  if (!c) return null;
+  const one = Boolean(c.points);
+  const top = c.days.reduce((m, d) => (d.peak && (!m || d.peak.share > m.share) ? d.peak : m), null);
+  const fullMs = c.days.reduce((n, d) => n + d.fullMs, 0);
+  const fullDays = c.days.filter((d) => d.fullMs > 0).length;
+  const step = one && c.points.length ? [...c.points].map((p) => p.at - p.from).sort((a, b) => a - b)[c.points.length >> 1] : 0;
+  const color = (share) => (share >= c.limit ? "var(--warn)" : undefined);
+  const items = one
+    ? Array.from({ length: 96 }, (_, i) => {
+        const a = c.start + i * QUARTER;
+        const p = c.points.filter((x) => x.from < a + QUARTER && x.at > a).reduce((m, x) => (!m || x.share > m.share ? x : m), null);
+        if (!p) return a > Date.now() - QUARTER ? { value: 0, color: "transparent" } : { nodata: true, tip: `${clock(a)}: nothing recorded` };
+        return { value: p.share * 100, color: color(p.share), tip: `${clock(p.from)}–${clock(p.at)}: ${mbpsText(p.bps)}, ${pct(p.share)} full` };
+      })
+    : c.days.map((d) => d.peak
+        ? { value: d.peak.share * 100, color: color(d.peak.share), onClick: () => { setDays(1); onDate(d.date); }, tip: `${dayText(d.date)}: busiest ${mbpsText(d.peak.bps)}, ${pct(d.peak.share)} full${d.fullMs ? `; nearly full for ${spanText(d.fullMs)}` : ""}` }
+        : { nodata: true, tip: `${dayText(d.date)}: nothing recorded` });
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h2>How full its cable was</h2>
+        <div className="seg end" role="group" aria-label="Period">
+          {[[1, "This day"], [7, "7 days"], [30, "30 days"]].map(([n, label]) => <button key={n} className={days === n ? "on" : ""} aria-pressed={days === n} onClick={() => setDays(n)}>{label}</button>)}
+        </div>
+      </div>
+      {!top?.bps ? <span className="dim small">{top ? "No traffic" : "Nothing recorded"} on its port {one ? "this day" : "in this period"}.</span> : (
+        <>
+          <p style={{ margin: 0 }}>
+            {fullMs > 0
+              ? <><strong className="warn">Nearly full for {spanText(fullMs)}{one ? "" : ` in all, on ${fullDays} ${fullDays === 1 ? "day" : "days"}`}.</strong>{" "}</>
+              : <><strong className="ok">{items.some((i) => i.nodata) ? "Not nearly full in what was recorded." : one && date === todayKey() ? "Not nearly full so far." : "Never nearly full."}</strong>{" "}</>}
+            <span className="dim">Busiest: {mbpsText(top.bps)}, {pct(top.share)} of {speed(top.speed)}, {one ? clock(top.from) : shortDate(top.from)}–{clock(top.at)}.</span>
+          </p>
+          <div className="cable-load">
+            <span className="cl-line" style={{ bottom: `${c.limit * 100}%` }}><em>{c.limit * 100}%</em></span>
+            <Bars items={items} max={100} />
+          </div>
+          <div className="cl-axis mono small dim">{(one ? ["00", "06", "12", "18", "24"] : [dayText(c.days[0].date), dayText(c.days.at(-1).date)]).map((x) => <span key={x}>{x}</span>)}</div>
+          {c.stretches.length > 0 && (
+            <div className="kv">
+              {c.stretches.slice(-10).reverse().map((s) => <div key={s.from}><span>{one ? clock(s.from) : shortDate(s.from)} – {clock(s.to)}</span><span className="warn">{spanText(s.to - s.from)} · up to {pct(s.peak)}</span></div>)}
+            </div>
+          )}
+          {c.stretches.length > 10 && <span className="dim small">and {c.stretches.length - 10} earlier</span>}
+          <p className="dim small" style={{ margin: 0 }}>Nearly full means 80% or more. Each reading is an average{step ? ` over about ${spanText(step)}` : " over several minutes"}, so bursts of a few seconds don't show.{one ? "" : " Click a day to open it."}</p>
+        </>
+      )}
     </div>
   );
 }
@@ -686,6 +746,7 @@ export default function Device({ route }) {
               </p>
             )}
           </div>
+              {wired && <CableLoad mac={mac} date={date} onDate={(d) => go("device", mac, { ...route.query, d: d === todayKey() ? null : d })} />}
               <div className="grid g2">
                 {appsCard}
                 {eventsCard}

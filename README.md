@@ -100,7 +100,8 @@ which UniFi itself deletes after a day or a week.
   start. Kept with the access point, band and signal, so rooms can be compared. Nothing goes over the internet.
   Works behind a reverse proxy too; the device of a saved test can be corrected.
 - **Links near their limit** — Overview says when a device's busiest 5 minutes used 80% or more
-  of its link (a TV on a 100 Mbps port playing a 4K film, for example); its page shows the figure.
+  of its link (a TV on a 100 Mbps port playing a 4K film, for example); its page has a
+  graph of how full its cable was, for how long, over a day, a week or a month.
 - **Moves between ports and networks** — when a device moves to another port, or its port puts it
   on another network (VLAN), Overview says so and its page lists every port and network it was
   on. A port starts over when a different device takes it; a device's own record follows it.

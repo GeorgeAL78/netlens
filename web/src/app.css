@@ -686,6 +686,12 @@ button.jack:hover i { filter: brightness(1.15); }
 .net-events > div { align-items: baseline; }
 .history-range { display: flex; flex-wrap: wrap; gap: 4px; }
 .history-range .btn.on { border-color: var(--accent-strong); color: var(--text); background: var(--accent-soft); }
+.cable-load { position: relative; height: 130px; }
+.cable-load .bars { height: 100%; gap: 1px; }
+.cable-load .bars .b > i { border-radius: 2px 2px 0 0; }
+.cable-load .cl-line { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--warn); opacity: 0.6; pointer-events: none; }
+.cable-load .cl-line em { position: absolute; right: 0; bottom: 1px; font: 11px var(--mono); color: var(--warn); }
+.cl-axis { display: flex; justify-content: space-between; }
 .history-radio { display: flex; flex-direction: column; gap: 6px; }
 .history-radio .bars { gap: 1px; border-bottom: 1px solid var(--line-2); }
 .history-radio .bars .b > i { border-radius: 1px 1px 0 0; }

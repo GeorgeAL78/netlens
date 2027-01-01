@@ -502,16 +502,67 @@ export function portPeaks(mac, from, to) {
         const toBps = (d.toDevice * 8) / secs;
         const fromBps = (d.fromDevice * 8) / secs;
         const bps = Math.max(toBps, fromBps);
-        const share = x.speed ? bps / (x.speed * 1e6) : null;
+        // The faster of the two readings' speeds: a TV that went to standby (10 Mbps) in between
+        // moved the bytes at its full speed (UU-C-403).
+        const top = Math.max(x.speed || 0, before.get(x.idx)?.speed || 0);
+        const share = top ? bps / (top * 1e6) : null;
         const best = out.get(x.idx);
         if (!best || (share ?? bps / 1e12) > (best.share ?? best.bps / 1e12)) {
-          out.set(x.idx, { bps: Math.round(bps), dir: toBps >= fromBps ? "toDevice" : "fromDevice", from: prev.ts, at: r.ts, speed: x.speed || null, share: share == null ? null : Math.min(1, share), wan: x.wan === true, uplink: x.uplink === true });
+          out.set(x.idx, { bps: Math.round(bps), dir: toBps >= fromBps ? "toDevice" : "fromDevice", from: prev.ts, at: r.ts, speed: top || null, share: share == null ? null : Math.min(1, share), wan: x.wan === true, uplink: x.uplink === true });
         }
       }
     }
     prev = r;
   }
   return out;
+}
+
+// How full one port's link was between each two readings in (from, to] (UU-C-403): the faster
+// direction, as a share of the link. The same sum as portPeaks, kept for every reading.
+export const NEARLY_FULL = 0.8;
+export function portLoadIn(rows, idx, from, to) {
+  const out = [];
+  let prev = null;
+  for (const r of rows) {
+    const x = (r.data.ports || []).find((p) => p.idx === idx);
+    const secs = prev ? (r.ts - prev.ts) / 1000 : 0;
+    if (x && prev && r.ts > from && r.ts <= to && secs > 0 && secs * 1000 <= within(20 * 60e3, r.ts)) {
+      const d = portDelta(prev.x, x);
+      const speed = Math.max(x.speed || 0, prev.x.speed || 0);
+      if (d) {
+        const toBps = (d.toDevice * 8) / secs;
+        const fromBps = (d.fromDevice * 8) / secs;
+        const bps = Math.max(toBps, fromBps);
+        out.push({ from: prev.ts, at: r.ts, bps: Math.round(bps), dir: toBps >= fromBps ? "toDevice" : "fromDevice", speed: speed || null, share: speed ? Math.min(1, bps / (speed * 1e6)) : 0 });
+      }
+    }
+    if (x) prev = { ts: r.ts, x };
+  }
+  return out;
+}
+// Stretches in which a link stayed nearly full, readings in a row joined.
+export function fullStretches(points) {
+  const out = [];
+  for (const p of points) {
+    if (p.share < NEARLY_FULL) continue;
+    const last = out.at(-1);
+    if (last && last.to === p.from) {
+      last.to = p.at;
+      last.peak = Math.max(last.peak, p.share);
+    } else out.push({ from: p.from, to: p.at, peak: p.share });
+  }
+  return out;
+}
+// A wired device's cable in (from, to]: on every port it was on, in time order.
+export function cableLoad(mac, from, to) {
+  const places = placeStretches(db.wiredPlacesOf(mac, from - 2 * 3600e3, to));
+  const rowsOf = new Map();
+  const points = places.flatMap((p, i) => {
+    if (!rowsOf.has(p.apMac)) rowsOf.set(p.apMac, db.queryDeviceSamplesOf(p.apMac, from - 30 * 60e3, to + 1));
+    const until = i === places.length - 1 ? to : Math.min(to, p.to);
+    return portLoadIn(rowsOf.get(p.apMac), p.port, i ? Math.max(from, p.from) : from, until);
+  });
+  return points.sort((a, b) => a.at - b.at);
 }
 
 // The last 15 minutes per port, up to t (UU-C-233): from the newest sample back to the newest one

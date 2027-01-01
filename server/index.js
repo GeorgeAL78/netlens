@@ -2956,6 +2956,37 @@ app.get("/api/devices/:mac/cable", (req, res) => {
   }
 });
 
+// How full a wired device's cable was (UU-C-403), from the port counters NetLens reads with every
+// update. `date=` one day with every reading, else the last `days` days (1-30), one line per day.
+app.get("/api/devices/:mac/load", (req, res) => {
+  try {
+    const mac = String(req.params.mac || "").toLowerCase();
+    if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac)) return res.status(400).json({ error: "That is not a MAC address." });
+    const now = Date.now();
+    const one = /^\d{4}-\d\d-\d\d$/.test(String(req.query.date || ""));
+    const last = one ? String(req.query.date) : zonedDateKey(now);
+    const n = one ? 1 : Math.min(30, Math.max(1, Number(req.query.days) || 7));
+    const keys = Array.from({ length: n }, (_, i) => addDays(last, i - n + 1));
+    const start = zonedMidnight(keys[0]);
+    const points = insights.cableLoad(mac, start, Math.min(now, zonedMidnight(addDays(last, 1))));
+    const stretches = insights.fullStretches(points);
+    const days = keys.map((date) => {
+      const a = zonedMidnight(date);
+      const b = zonedMidnight(addDays(date, 1));
+      const own = points.filter((p) => p.at > a && p.at <= b);
+      return {
+        date,
+        readings: own.length,
+        peak: own.reduce((m, p) => (!m || p.share > m.share ? p : m), null),
+        fullMs: stretches.reduce((sum, s) => sum + Math.max(0, Math.min(b, s.to) - Math.max(a, s.from)), 0),
+      };
+    });
+    res.json({ mac, start, limit: insights.NEARLY_FULL, days, stretches, ...(one ? { points } : {}) });
+  } catch (err) {
+    sendError(res, "GET /api/devices/:mac/load", err);
+  }
+});
+
 // Where a wired device was plugged in (UU-C-248): each switch or gateway port, from and to,
 // newest first, from NetLens's samples (90 days).
 app.get("/api/devices/:mac/places", (req, res) => {
